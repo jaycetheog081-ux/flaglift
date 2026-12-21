@@ -3,6 +3,7 @@ import UniformTypeIdentifiers
 
 struct ContentView: View {
     @StateObject private var model = FlagLiftModel()
+    @StateObject private var solarium = SolariumManager()
     @StateObject private var pairing = PairingController()
     @ObservedObject private var logs = LogCenter.shared
 
@@ -10,12 +11,15 @@ struct ContentView: View {
         TabView {
             FlagsView()
                 .tabItem { Label("Flags", systemImage: "switch.2") }
+            SolariumView()
+                .tabItem { Label("Solarium", systemImage: "sparkles") }
             PairingView()
                 .tabItem { Label("Pairing", systemImage: "link") }
             LogView()
                 .tabItem { Label("Log", systemImage: "terminal") }
         }
         .environmentObject(model)
+        .environmentObject(solarium)
         .environmentObject(pairing)
         .environmentObject(logs)
         .onAppear {

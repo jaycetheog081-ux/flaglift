@@ -57,3 +57,16 @@ SOFTWARE.
 - `jiutinglifeng/airbeep-calltone-research` — `airlift-read-file.patch`, the `al_exploit_read_file` design and its read-channel failure notes.
 - `LinkPass888/AirBeep` — field reports of the AirTraffic read-channel failure; v2.5.1 write-channel-first behavior informed the unverified-write fallback.
 - `rooootdev/blobswap` / `forcequitOS/worse_query` are not included and are not used by FlagLift.
+
+## hotd0g / WQ Files (GPL-3.0-or-later)
+
+`Sources/WQHotdog.h`, `Sources/WQHotdog.m`, `Sources/WQAccessSafety.h`, and
+`Sources/WQLocalization.{h,m}` are taken from WQ Files / M7C10
+(`https://github.com/kolbicz/WQFiles`, `https://github.com/iOSVNNews/M7C10`),
+licensed GPL-3.0-or-later. `Sources/WQSupport.m` and `Sources/WQAccess.h` are
+small shims that route `wq_log` into FlagLift's Log tab.
+
+hotd0g is by Simon Münch (`lostfnm`, `https://github.com/lostfnm/hotd0g`).
+The Solarium preference keys (`com.apple.SwiftUI.DisableSolarium`,
+`SolariumForceFallback`, and the optional SpringBoard keys) follow M7C10/Samae's
+SpringBoard catalog and Nugget's original Liquid Glass tweak.

@@ -8,6 +8,7 @@ iOS app that uses **AirLift** (the AirTraffic/ATAirlock Books-sync sandbox escap
 - Browse flags by domain, toggle `Bool` and `{"Enabled": <bool>}` entries, edit raw XML, add new flags.
 - Write back through `al_exploit_write_dir`, read the plist back, and compare bytes. Mismatch triggers rollback to the previous remote contents; if the read channel itself is unavailable, the write is reported as submitted without read-back verification.
 - Local backups under `Documents/FlagLiftBackups/` (visible in Files), a canary test for the target directory, and AirTraffic respring.
+- **Solarium tab (v1.2.0):** writes the iOS 27 Liquid Glass switches (`com.apple.SwiftUI.DisableSolarium` and `SolariumForceFallback`) into `/private/var/mobile/Library/Preferences/.GlobalPreferences.plist` using hotd0g's `/private/var/mobile/Library` grant, with disk read-back, pre-write backup, and force-restart guidance.
 
 ## Target / requirements
 
@@ -19,7 +20,7 @@ iOS app that uses **AirLift** (the AirTraffic/ATAirlock Books-sync sandbox escap
 
 ## Download / build
 
-Prebuilt unsigned IPA: [latest release](https://github.com/jaycetheog081-ux/flaglift/releases/latest) (`FlagLift.ipa`). Sign it with ESign, AltStore, SideStore, or Xcode before installing.
+Prebuilt unsigned IPA: [latest release](https://github.com/jaycetheog081-ux/flaglift/releases/latest) (`FlagLift.ipa`). Sign it with ESign, AltStore, SideStore, or Xcode before installing. Solarium writes use hotd0g (no special entitlement; a FileProvider carrier folder is required on iOS 27).
 
 Build from source on macOS:
 
@@ -47,6 +48,20 @@ GitHub Actions builds the unsigned IPA on every push (`.github/workflows/build.y
 7. If neither Settings.plist nor Global.plist can be read, use **⋯ → New empty plist** or **Import local plist…**, edit/add flags or raw XML, then **Write**. The write channel is independent of the read channel.
 8. **Respring** to reload SpringBoard or reboot for flags read at boot. Some flags apply only after a reboot.
 
+### Disable Liquid Glass (Solarium) on iOS 27
+
+Feature Flags are not the working path for Liquid Glass on iOS 27: the Solarium feature-flag payloads were an iOS 26.0–26.1 method (bare booleans in `/var/preferences/FeatureFlags/Global.plist`), and AirLift's write call returns success without confirming that ATAirlock actually moved the file over an existing target.
+
+Use the **Solarium tab** instead:
+
+1. Open Files once and create/pick a folder under **On My iPhone** (or initialize iCloud Drive). In the Solarium tab tap **Carrier folder…** and pick it. hotd0g uses it only as a bookmark carrier.
+2. Tap **Read preferences**. FlagLift gets a hotd0g sandbox extension for `/private/var/mobile/Library` and reads the real mobile `.GlobalPreferences.plist`.
+3. Turn on **Disable Liquid Glass (Solarium)** (sets `com.apple.SwiftUI.DisableSolarium = true` and `SolariumForceFallback = true`). Optional keys are below it.
+4. Tap **Apply to .GlobalPreferences.plist**. FlagLift snapshots the file to `Documents/FlagLiftBackups/`, writes it, and reads it back up to 3 times to beat `cfprefsd`.
+5. **Force-restart** the iPhone: Volume Up, Volume Down, hold Side button until the Apple logo. Do not just respring. If the toggles come back off, apply again and force-restart immediately (cfprefsd may flush cached values back over the file).
+
+The FeatureFlags page ("Flags" tab) still works for other flags, but on iOS 27 the SwiftUI global-preferences pair above is the route used by M7C10/Samae. Expect older/blur or plain black/white fallback surfaces in some system UI, not a complete iOS 18 theme.
+
 Tap **Canary test** to have AirLift create and recover a random file inside `/private/var/preferences/FeatureFlags`; this is the quickest way to verify that the current build and tunnel allow writes there.
 
 ## Troubleshooting
@@ -61,6 +76,14 @@ That message comes from `al_exploit_read_file`'s move-out → AFC read → resto
 4. **A copy may be in Media.** If the error says a moved copy remains, look for `/var/mobile/Media/airlift-recovered-*` (visible only through the Media/AFC layer or a jailbroken shell). The app cannot delete or restore it without the same read channel.
 
 Quick test order: try **Settings.plist** → **Global.plist** → **Canary test** → **⋯ → New empty plist** with one harmless flag → **Write** → **Respring**.
+
+### "I wrote Disable Solarium to FeatureFlags and nothing happened"
+
+Three independent reasons:
+
+1. **AirLift write is not verified.** `al_exploit_write_dir` returns success when the ATC `FileComplete` calls return; ATAirlock's `moveItemAtPath:` can still fail (for example if the destination already exists). AirLift's own README says only fresh-file writes were confirmed. If read-back failed, FlagLift now reports the write as submitted/unverified rather than verified.
+2. **Wrong FeatureFlags keys.** The iOS 26 FeatureFlags payload was `{"SwiftUI": {"Solarium": false}, "SpringBoard": {"SolariumElasticHUD": false}, "IconServices": {"EnhancedGlass": false, "SolariumCornerRadius": false}, "DocumentCamera": {"CaptureLiquidGlass": false}, "Photos": {"SolariumGridMagicPocket": false}, "AppleMediaServices": {"Solarium": false}, "Sharing": {"ShareSheetSolarium": false}, "Mail": {"SolariumSearch": false}}` — bare booleans, not `{"Enabled": ...}` under a rogue `Solarium` domain. M7C10's old preset uses different keys and is not the Nugget/EnsWilde list.
+3. **FeatureFlags Solarium is obsolete on iOS 27.** Use the **Solarium tab** and `.GlobalPreferences.plist` as above.
 
 Note on v1.1.0 write verification: because AirLift's read is a move-out → read-back → restore cycle, FlagLift does **not** run a read-back after a write unless a read already succeeded in the current session. A successful `al_exploit_write_dir` is reported as "write reported success"; verification is skipped when the read channel has not been proven, so the app never turns a successful write into a speculative move-out.
 
@@ -126,3 +149,5 @@ GPL-3.0-or-later. See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PART
 - **AirliftFFI / on-device implementation** — Mak5er/AirCard-iOS (MIT) and iOSVNNews/M7C10 (GPL-3.0-or-later), which also supplied the vendored arm64 static library and `al_exploit_read_file` extension.
 - **On-device pairing host pattern** — SideInstaller / AirCard-iOS pairing implementation (`ALPairReadyCb`, `ALPairPinCb`, Bonjour `NetService` advertising).
 - **GrappaHelper.{h,m}** — Mak5er/AirCard-iOS (MIT).
+- **hotd0g / WQHotdog implementation** — Simon Münch (`lostfnm/hotd0g`) and kolbicz/WQFiles (`WQFiles`), GPL-3.0-or-later, vendored here as `Sources/WQHotdog.{h,m}`, `WQAccessSafety.h`, `WQLocalization.{h,m}`.
+- **Liquid Glass keys** — M7C10/Samae (`com.apple.SwiftUI.DisableSolarium`, `SolariumForceFallback`) and Nugget/EnsWilde feature-flag history.

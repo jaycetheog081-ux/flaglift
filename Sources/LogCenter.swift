@@ -35,3 +35,10 @@ final class LogCenter: ObservableObject {
         lines.joined(separator: "\n")
     }
 }
+
+/// C entry point used by WQSupport.m to forward hotd0g logs into the Log tab.
+@_cdecl("flaglift_log")
+public func flaglift_log(_ message: UnsafePointer<CChar>?) {
+    guard let message else { return }
+    LogCenter.shared.append(String(cString: message))
+}
