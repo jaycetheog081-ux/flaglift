@@ -4,9 +4,9 @@ iOS app that uses **AirLift** (the AirTraffic/ATAirlock Books-sync sandbox escap
 
 - Pair the iPhone with itself over the local RemotePairing service (Bonjour `_remotepairing-pairable-host._tcp`, PIN confirmed in Settings → Privacy & Security → Developer Mode), or import an existing pairing file.
 - Connect over the loopback tunnel (LocalDevVPN / SideStore WireGuard style) to RSD port 49152.
-- Read `Global.plist` or `Settings.plist` from `/private/var/preferences/FeatureFlags/` through AirLift's `al_exploit_read_file`.
+- Read `Settings.plist` (iOS 27 default) or `Global.plist` from `/private/var/preferences/FeatureFlags/` through AirLift's `al_exploit_read_file`; if the first name misses, the other known name is tried automatically.
 - Browse flags by domain, toggle `Bool` and `{"Enabled": <bool>}` entries, edit raw XML, add new flags.
-- Write back through `al_exploit_write_dir`, read the plist back, and compare bytes. Mismatch triggers rollback to the previous remote contents.
+- Write back through `al_exploit_write_dir`, read the plist back, and compare bytes. Mismatch triggers rollback to the previous remote contents; if the read channel itself is unavailable, the write is reported as submitted without read-back verification.
 - Local backups under `Documents/FlagLiftBackups/` (visible in Files), a canary test for the target directory, and AirTraffic respring.
 
 ## Target / requirements
@@ -19,7 +19,7 @@ iOS app that uses **AirLift** (the AirTraffic/ATAirlock Books-sync sandbox escap
 
 ## Download / build
 
-Prebuilt unsigned IPA: [FlagLift v1.0.0](https://github.com/jaycetheog081-ux/flaglift/releases/tag/v1.0.0) (`FlagLift.ipa`). Sign it with ESign, AltStore, SideStore, or Xcode before installing.
+Prebuilt unsigned IPA: [latest release](https://github.com/jaycetheog081-ux/flaglift/releases/latest) (`FlagLift.ipa`). Sign it with ESign, AltStore, SideStore, or Xcode before installing.
 
 Build from source on macOS:
 
@@ -41,12 +41,28 @@ GitHub Actions builds the unsigned IPA on every push (`.github/workflows/build.y
 1. **Pairing tab → Pair this device.** Allow Local Network access. The app advertises a pairing host and shows a PIN.
 2. On the same iPhone: **Settings → Privacy & Security → Developer Mode → Pair with FlagLift**, enter the PIN. The pairing file is saved as `Documents/flaglift_pairing.plist`. (Alternatively import a pairing plist produced by AirLift on a Mac.)
 3. Start **LocalDevVPN** (button in Tunnel section) or your SideStore WireGuard tunnel; confirm **Tunnel interface up**.
-4. **Flags tab:** pick `Global.plist` or `Settings.plist` (typed filename allowed), then **Read**.
+4. **Flags tab:** the filename defaults to `Settings.plist` (typed filename allowed). Tap **Read**; if the requested name fails, FlagLift automatically tries the other known name (`Global.plist` / `Settings.plist`).
 5. Toggle flags, edit raw XML from the ⋯ menu, or add a flag. Edits stay in memory until **Write**.
-6. **Write** stages the plist, sends it via AirTraffic, then reads the file back and compares bytes. On mismatch the app attempts a rollback to the previously read contents.
-7. **Respring** to reload SpringBoard or reboot for flags read at boot. Some flags apply only after a reboot.
+6. **Write** stages the plist and sends it via AirTraffic. Read-back verification runs only when a read already succeeded in this session; on byte mismatch the app rolls back to the previous remote contents. If the read channel is unavailable, the write is reported as submitted (skipped verification) instead of failing or risking a move-out.
+7. If neither Settings.plist nor Global.plist can be read, use **⋯ → New empty plist** or **Import local plist…**, edit/add flags or raw XML, then **Write**. The write channel is independent of the read channel.
+8. **Respring** to reload SpringBoard or reboot for flags read at boot. Some flags apply only after a reboot.
 
 Tap **Canary test** to have AirLift create and recover a random file inside `/private/var/preferences/FeatureFlags`; this is the quickest way to verify that the current build and tunnel allow writes there.
+
+## Troubleshooting
+
+### `AirTraffic did not recover /var/preferences/FeatureFlags/Global.plist; any moved copy remains in Media`
+
+That message comes from `al_exploit_read_file`'s move-out → AFC read → restore cycle:
+
+1. **Wrong filename.** iOS 27 `FeatureFlags.framework` names `/var/preferences/FeatureFlags/Settings.plist`, while older tooling targets `Global.plist`. v1.1.0 defaults to `Settings.plist` and automatically falls back to the other name. A request for a non-existent file fails with exactly this error because AirTraffic has nothing to move out.
+2. **AirTraffic cannot remove the file from the source directory.** `ATAirlock` runs as `mobile`; the move needs write permission on the source directory (and sandbox access to it). A root-owned directory with mode 0755 blocks even when the file itself is `mobile`-owned.
+3. **Read channel unreliable on some builds.** The read half is a move + readback + write; on several iOS builds the moved copy never appears at the Media destination. The write half still works. FlagLift v1.1.0 therefore treats a read-back failure after a successful `al_exploit_write_dir` as *write submitted, verification unavailable*, and offers local-document creation/import so a plist can be written without reading first.
+4. **A copy may be in Media.** If the error says a moved copy remains, look for `/var/mobile/Media/airlift-recovered-*` (visible only through the Media/AFC layer or a jailbroken shell). The app cannot delete or restore it without the same read channel.
+
+Quick test order: try **Settings.plist** → **Global.plist** → **Canary test** → **⋯ → New empty plist** with one harmless flag → **Write** → **Respring**.
+
+Note on v1.1.0 write verification: because AirLift's read is a move-out → read-back → restore cycle, FlagLift does **not** run a read-back after a write unless a read already succeeded in the current session. A successful `al_exploit_write_dir` is reported as "write reported success"; verification is skipped when the read channel has not been proven, so the app never turns a successful write into a speculative move-out.
 
 ## How it works
 
@@ -64,7 +80,7 @@ FlagLift (SwiftUI, on-device)
     -> read-back byte compare  rollback via write_dir on mismatch
 ```
 
-The Rust core (`AirliftFFI`) implements the AirLift chain: `streaming_zip_conduit` unpacks a ZIP containing a relative symlink; the Books sync client passes the asset identifier to `ATAirlock`, which moves a payload through that symlink to the destination outside `/var/mobile/Media`. `com.apple.atc` runs as `mobile`, so target files and directories must be writable by `mobile` (`Global.plist` is documented as `501:501`; verify the actual mode with `Canary test`). Existing-file overwrite depends on the target build's ATAirlock behavior; FlagLift verifies every write by reading it back and surfaces any failure instead of assuming success.
+The Rust core (`AirliftFFI`) implements the AirLift chain: `streaming_zip_conduit` unpacks a ZIP containing a relative symlink; the Books sync client passes the asset identifier to `ATAirlock`, which moves a payload through that symlink to the destination outside `/var/mobile/Media`. `com.apple.atc` runs as `mobile`, so target files and directories must be writable by `mobile` (`Global.plist` is documented as `501:501`; verify the actual mode with `Canary test`). Existing-file overwrite depends on the target build's ATAirlock behavior; FlagLift verifies writes by reading them back when the read channel works, and reports a write as submitted/unverified when the read channel is unavailable rather than claiming verification.
 
 The `al_exploit_read_file` / `al_exploit_write_dir` exports come from the pinned vendored `AirliftFFI` build in M7C10 (`de592e4e9abbcc66ec8ea4d8221f90bc24565774`). `scripts/fetch_airlift.sh` downloads `libairlift_ffi.a` (arm64 device, 64 MB) and `airlift.h`, and checks both SHA-256 digests.
 
@@ -96,7 +112,7 @@ project.yml                    XcodeGen project
 
 ## Limits / notes
 
-- The FeatureFlags directory is `/private/var/preferences/FeatureFlags` (`/var/preferences/...` on the device). Public tooling disagrees on the filename: Nugget/GoldenNugget/M7C10 target `Global.plist`; `FeatureFlags.framework` disassembly names `Settings.plist`. FlagLift lets you read either and shows what actually exists.
+- The FeatureFlags directory is `/private/var/preferences/FeatureFlags` (`/var/preferences/...` on the device). Public tooling disagrees on the filename: Nugget/GoldenNugget/M7C10 target `Global.plist`; `FeatureFlags.framework` disassembly names `Settings.plist`. v1.1.0 defaults to `Settings.plist`, probes both, and lets you type any plist name.
 - If `al_exploit_read_file` fails, the file may not exist, may be root-owned, or the tunnel/pairing may be bad; check the Log tab.
 - `hotd0g`/`worse_query` are not used here: both are confined to other roots (`/private/var/mobile` or container paths) and do not reach `/private/var/preferences`.
 - Apple's AirTraffic path is patched in iOS 27.2 beta 3. This app targets 27.0.
@@ -106,6 +122,7 @@ project.yml                    XcodeGen project
 GPL-3.0-or-later. See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 - **AirLift** — 0xjohnnydev, `https://github.com/0xjohnnydev/airlift`.
+- **`al_exploit_read_file` patch design** — jiutinglifeng / AirBeep (`airlift-read-file.patch`), including the read-channel failure notes used above.
 - **AirliftFFI / on-device implementation** — Mak5er/AirCard-iOS (MIT) and iOSVNNews/M7C10 (GPL-3.0-or-later), which also supplied the vendored arm64 static library and `al_exploit_read_file` extension.
 - **On-device pairing host pattern** — SideInstaller / AirCard-iOS pairing implementation (`ALPairReadyCb`, `ALPairPinCb`, Bonjour `NetService` advertising).
 - **GrappaHelper.{h,m}** — Mak5er/AirCard-iOS (MIT).

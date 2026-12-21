@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct ContentView: View {
     @StateObject private var model = FlagLiftModel()
@@ -43,6 +44,7 @@ struct FlagsView: View {
     @State private var showXML = false
     @State private var showAdd = false
     @State private var showBackups = false
+    @State private var showLocalImporter = false
 
     private var rows: [FlagRow] {
         guard let document = model.document else { return [] }
@@ -72,6 +74,18 @@ struct FlagsView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
+                        Button {
+                            model.newDocument()
+                        } label: {
+                            Label("New empty plist", systemImage: "doc.badge.plus")
+                        }
+
+                        Button {
+                            showLocalImporter = true
+                        } label: {
+                            Label("Import local plist…", systemImage: "square.and.arrow.down")
+                        }
+
                         Button {
                             showXML = true
                         } label: {
@@ -109,6 +123,21 @@ struct FlagsView: View {
             .sheet(isPresented: $showXML) { RawXMLView() }
             .sheet(isPresented: $showAdd) { AddFlagView() }
             .sheet(isPresented: $showBackups) { BackupsView() }
+            .fileImporter(
+                isPresented: $showLocalImporter,
+                allowedContentTypes: [.propertyList, .data]
+            ) { result in
+                switch result {
+                case let .success(url):
+                    do {
+                        try model.importLocalFile(url: url)
+                    } catch {
+                        model.errorText = error.localizedDescription
+                    }
+                case let .failure(error):
+                    model.errorText = error.localizedDescription
+                }
+            }
             .refreshable { model.readFlags() }
         }
     }
@@ -160,12 +189,12 @@ struct FlagsView: View {
     private var fileSection: some View {
         Section("Remote plist") {
             HStack {
-                TextField("Global.plist", text: $model.fileName)
+                TextField("Settings.plist", text: $model.fileName)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                 Menu {
-                    Button("Global.plist") { model.fileName = "Global.plist" }
                     Button("Settings.plist") { model.fileName = "Settings.plist" }
+                    Button("Global.plist") { model.fileName = "Global.plist" }
                 } label: {
                     Image(systemName: "chevron.up.chevron.down")
                 }
@@ -195,8 +224,7 @@ struct FlagsView: View {
                 .buttonStyle(.bordered)
                 .disabled(
                     model.isLoading || model.isWriting || model.isTesting ||
-                    model.document == nil || model.loadedFileName != model.fileName ||
-                    !pairing.hasPairingFile
+                    model.document == nil || !pairing.hasPairingFile
                 )
             }
 
@@ -219,10 +247,14 @@ struct FlagsView: View {
             }
 
             if let loaded = model.loadedFileName, loaded != model.fileName {
-                Text("Loaded \(loaded) — read \(model.fileName) before writing.")
+                Text("In-memory document came from \(loaded); Write will send it to \(model.fileName).")
                     .font(.caption)
                     .foregroundStyle(.orange)
             }
+
+            Text("Read is move-out + read-back + restore and changes the target. If neither Settings.plist nor Global.plist reads, use ⋯ → New empty plist or Import local plist, then Write. Writes are verified only when read-back works.")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
         }
     }
 
@@ -287,7 +319,7 @@ struct FlagsView: View {
                 ContentUnavailableView(
                     "No flags loaded",
                     systemImage: "switch.2",
-                    description: Text("Connect the tunnel, then tap Read to pull \(model.fileName) from the device.")
+                    description: Text("Connect the tunnel, then tap Read to pull \(model.fileName) from the device. If the read channel fails, use ⋯ to create a new plist or import a local plist and Write it.")
                 )
                 .frame(maxWidth: .infinity)
             }

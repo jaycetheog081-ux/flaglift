@@ -44,6 +44,11 @@ struct FlagDocument {
     var root: [String: Any]
     var preferredFormat: PropertyListSerialization.PropertyListFormat
 
+    init(root: [String: Any] = [:], preferredFormat: PropertyListSerialization.PropertyListFormat = .xml) {
+        self.root = root
+        self.preferredFormat = preferredFormat
+    }
+
     init(data: Data) throws {
         guard !data.isEmpty else {
             throw FlagDocumentError.invalidXML("file is empty")

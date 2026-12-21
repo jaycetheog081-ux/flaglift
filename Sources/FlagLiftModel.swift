@@ -4,7 +4,6 @@ import Combine
 enum FlagLiftError: LocalizedError {
     case badFileName
     case noDocument
-    case fileMismatch(loaded: String, target: String)
     case backupForOtherFile(backup: String, target: String)
     case verificationFailed(String)
 
@@ -13,9 +12,7 @@ enum FlagLiftError: LocalizedError {
         case .badFileName:
             return "Plist filename must be non-empty, contain no '/' or '..', and end in .plist."
         case .noDocument:
-            return "No plist is loaded. Tap Read first."
-        case let .fileMismatch(loaded, target):
-            return "Loaded file is \(loaded), but the filename field is \(target). Read \(target) before writing."
+            return "No plist is loaded. Tap Read, create a new plist, or import a local plist first."
         case let .backupForOtherFile(backup, target):
             return "Backup \(backup) does not belong to \(target). Set the filename to match before loading it."
         case let .verificationFailed(detail):
@@ -28,9 +25,10 @@ enum FlagLiftError: LocalizedError {
 /// local document edits, backups and rollback verification.
 final class FlagLiftModel: ObservableObject {
     static let remoteDirectory = "/var/preferences/FeatureFlags"
+    static let candidateFileNames = ["Settings.plist", "Global.plist"]
 
     @Published var pairingAvailable = false
-    @Published var fileName = "Global.plist"
+    @Published var fileName = "Settings.plist"
     @Published private(set) var loadedFileName: String?
     @Published var document: FlagDocument?
     @Published private(set) var lastRemoteData: Data?
@@ -39,6 +37,7 @@ final class FlagLiftModel: ObservableObject {
     @Published private(set) var isLoading = false
     @Published private(set) var isWriting = false
     @Published private(set) var isTesting = false
+    @Published private(set) var readChannelWorks = false
 
     @Published var statusText = "No flags loaded."
     @Published var errorText: String?
@@ -120,47 +119,82 @@ final class FlagLiftModel: ObservableObject {
         guard !isLoading, !isWriting else { return }
 
         do {
-            let name = try normalizedFileName()
-            if fileName != name { fileName = name }
+            let requestedName = try normalizedFileName()
+            if fileName != requestedName { fileName = requestedName }
             let pairingPath = try requirePairingPath()
-            let remotePath = remotePath(for: name)
             refreshNetwork()
+
+            var names = [requestedName]
+            if requestedName == "Global.plist" {
+                names.append("Settings.plist")
+            } else if requestedName == "Settings.plist" {
+                names.append("Global.plist")
+            }
+            let targets = names.map { (name: $0, path: remotePath(for: $0)) }
 
             errorText = nil
             isLoading = true
-            statusText = "Reading \(remotePath)…"
-            LogCenter.shared.append("[FlagLift] reading \(remotePath)")
+            statusText = "Reading \(targets[0].path)…"
+            LogCenter.shared.append("[FlagLift] reading \(targets[0].path)")
 
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                do {
-                    let data = try AirliftClient.shared.readFile(
-                        pairingPath: pairingPath,
-                        iosPath: remotePath,
-                        log: nil
-                    )
-                    let parsed = try FlagDocument(data: data)
+                var attempts: [(name: String, path: String, error: String)] = []
 
-                    DispatchQueue.main.async {
-                        guard let self else { return }
-                        self.isLoading = false
-                        self.document = parsed
-                        self.loadedFileName = name
-                        self.lastRemoteData = data
-                        self.loadedAt = Date()
-                        self.statusText = "Loaded \(remotePath) — \(parsed.domainCount) domains, \(parsed.totalKeyCount) keys (\(data.count) bytes)"
-                        self.errorText = nil
-                        try? BackupStore.shared.saveOriginalIfNeeded(data: data, filename: name)
-                        self.refreshBackups()
-                        LogCenter.shared.append("[FlagLift] read \(remotePath): \(data.count) bytes, \(parsed.totalKeyCount) keys")
+                for target in targets {
+                    if target.path != targets[0].path {
+                        DispatchQueue.main.async {
+                            self?.statusText = "\(targets[0].name) failed; trying \(target.name)…"
+                        }
+                        LogCenter.shared.append("[FlagLift] trying fallback \(target.path)")
                     }
-                } catch {
-                    DispatchQueue.main.async {
-                        guard let self else { return }
-                        self.isLoading = false
-                        self.statusText = "Read failed."
-                        self.errorText = error.localizedDescription
-                        LogCenter.shared.append("[FlagLift] read failed: \(error.localizedDescription)")
+
+                    do {
+                        let data = try AirliftClient.shared.readFile(
+                            pairingPath: pairingPath,
+                            iosPath: target.path,
+                            log: nil
+                        )
+                        let parsed = try FlagDocument(data: data)
+
+                        DispatchQueue.main.async {
+                            guard let self else { return }
+                            self.isLoading = false
+                            self.fileName = target.name
+                            self.document = parsed
+                            self.loadedFileName = target.name
+                            self.lastRemoteData = data
+                            self.loadedAt = Date()
+                            self.readChannelWorks = true
+                            let fallbackNote = target.name == requestedName ? "" : " (fallback from \(requestedName))"
+                            self.statusText = "Loaded \(target.path)\(fallbackNote) — \(parsed.domainCount) domains, \(parsed.totalKeyCount) keys (\(data.count) bytes)"
+                            self.errorText = nil
+                            try? BackupStore.shared.saveOriginalIfNeeded(data: data, filename: target.name)
+                            self.refreshBackups()
+                            LogCenter.shared.append("[FlagLift] read \(target.path): \(data.count) bytes, \(parsed.totalKeyCount) keys")
+                        }
+                        return
+                    } catch {
+                        let message = error.localizedDescription
+                        attempts.append((target.name, target.path, message))
+                        LogCenter.shared.append("[FlagLift] read \(target.path) failed: \(message)")
                     }
+                }
+
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.isLoading = false
+                    self.readChannelWorks = false
+                    self.statusText = "Read failed for all candidate plists."
+                    let names = attempts.map { $0.name }.joined(separator: " or ")
+                    let details = attempts.map { "\($0.name): \($0.error)" }.joined(separator: "\n")
+                    self.errorText = """
+                    Could not read \(names) from \(Self.remoteDirectory).
+                    \(details)
+
+                    AirTraffic read is a move-out / read-back / restore cycle. It fails if the plist does not exist (\(Self.candidateFileNames.joined(separator: " / ")) are the known names), if AirTraffic cannot remove it from that directory, or if the read-back channel itself fails. A moved copy may remain in /var/mobile/Media as airlift-recovered-*.
+
+                    Workaround: create a local plist with New empty plist or Import local plist, edit it, then Write it. The write channel is independent of the read channel; read-back verification degrades to a warning when the read channel is unavailable.
+                    """
                 }
             }
         } catch {
@@ -176,13 +210,11 @@ final class FlagLiftModel: ObservableObject {
             let name = try normalizedFileName()
             if fileName != name { fileName = name }
             guard let currentDocument = document else { throw FlagLiftError.noDocument }
-            guard loadedFileName == name else {
-                throw FlagLiftError.fileMismatch(loaded: loadedFileName ?? "none", target: name)
-            }
             let pairingPath = try requirePairingPath()
             let data = try currentDocument.serializedData()
             let remotePath = remotePath(for: name)
             let previous = lastRemoteData
+            let verifyReadback = readChannelWorks
             refreshNetwork()
 
             errorText = nil
@@ -211,43 +243,67 @@ final class FlagLiftModel: ObservableObject {
                         log: nil
                     )
 
-                    let readBack = try AirliftClient.shared.readFile(
-                        pairingPath: pairingPath,
-                        iosPath: remotePath,
-                        log: nil
-                    )
+                    var verificationWarning: String?
+                    var readbackFailed = false
 
-                    guard readBack == data else {
-                        var rollbackMessage = "no previous remote data available for rollback"
-                        if let previous {
-                            let rollbackDir = fm.temporaryDirectory.appendingPathComponent("flaglift-rollback-\(UUID().uuidString)", isDirectory: true)
-                            try? fm.createDirectory(at: rollbackDir, withIntermediateDirectories: true)
-                            defer { try? fm.removeItem(at: rollbackDir) }
-                            do {
-                                try previous.write(to: rollbackDir.appendingPathComponent(name), options: .atomic)
-                                try AirliftClient.shared.writeDirectory(
-                                    pairingPath: pairingPath,
-                                    sourceDir: rollbackDir.path,
-                                    targetDir: Self.remoteDirectory,
-                                    log: nil
-                                )
-                                rollbackMessage = "rolled back to previous remote contents"
-                            } catch {
-                                rollbackMessage = "rollback failed: \(error.localizedDescription)"
+                    if !verifyReadback {
+                        // Reading moves the target out and restores it; never run a speculative read-back
+                        // when this session has not already proven that the read channel works here.
+                        verificationWarning = "read-back skipped because the AirTraffic read channel is not proven on this device"
+                    } else {
+                        do {
+                            let readBack = try AirliftClient.shared.readFile(
+                                pairingPath: pairingPath,
+                                iosPath: remotePath,
+                                log: nil
+                            )
+
+                            guard readBack == data else {
+                                var rollbackMessage = "no previous remote data available for rollback"
+                                if let previous {
+                                    let rollbackDir = fm.temporaryDirectory.appendingPathComponent("flaglift-rollback-\(UUID().uuidString)", isDirectory: true)
+                                    try? fm.createDirectory(at: rollbackDir, withIntermediateDirectories: true)
+                                    defer { try? fm.removeItem(at: rollbackDir) }
+                                    do {
+                                        try previous.write(to: rollbackDir.appendingPathComponent(name), options: .atomic)
+                                        try AirliftClient.shared.writeDirectory(
+                                            pairingPath: pairingPath,
+                                            sourceDir: rollbackDir.path,
+                                            targetDir: Self.remoteDirectory,
+                                            log: nil
+                                        )
+                                        rollbackMessage = "rolled back to previous remote contents"
+                                    } catch {
+                                        rollbackMessage = "rollback failed: \(error.localizedDescription)"
+                                    }
+                                }
+                                throw FlagLiftError.verificationFailed(rollbackMessage)
                             }
+                        } catch let verifyError as FlagLiftError {
+                            throw verifyError
+                        } catch {
+                            // The write channel succeeded; the AirTraffic read channel is unreliable on some builds.
+                            verificationWarning = error.localizedDescription
+                            readbackFailed = true
                         }
-                        throw FlagLiftError.verificationFailed(rollbackMessage)
                     }
 
                     DispatchQueue.main.async {
                         guard let self else { return }
                         self.isWriting = false
+                        self.loadedFileName = name
                         self.lastRemoteData = data
                         self.loadedAt = Date()
-                        self.statusText = "Wrote and verified \(remotePath) (\(data.count) bytes). Respring or reboot to apply."
                         self.errorText = nil
+                        if readbackFailed { self.readChannelWorks = false }
                         self.refreshBackups()
-                        LogCenter.shared.append("[FlagLift] write verified for \(remotePath)")
+                        if let verificationWarning {
+                            self.statusText = "Write reported success for \(remotePath) (\(data.count) bytes); \(verificationWarning). Respring, then check the flag effect."
+                            LogCenter.shared.append("[FlagLift] write submitted for \(remotePath) without read-back verification: \(verificationWarning)")
+                        } else {
+                            self.statusText = "Wrote and verified \(remotePath) (\(data.count) bytes). Respring or reboot to apply."
+                            LogCenter.shared.append("[FlagLift] write verified for \(remotePath)")
+                        }
                     }
                 } catch {
                     DispatchQueue.main.async {
@@ -298,7 +354,7 @@ final class FlagLiftModel: ObservableObject {
                     DispatchQueue.main.async {
                         guard let self else { return }
                         self.isTesting = false
-                        self.statusText = "Canary failed."
+                        self.statusText = "Canary failed. The canary also needs the move-out read-back channel; a read-channel failure here does not prove the write channel failed."
                         self.errorText = error.localizedDescription
                         LogCenter.shared.append("[FlagLift] canary failed: \(error.localizedDescription)")
                     }
@@ -341,6 +397,38 @@ final class FlagLiftModel: ObservableObject {
             errorText = error.localizedDescription
             statusText = "Respring not started."
         }
+    }
+
+    // MARK: - Local document creation / import
+
+    func newDocument() {
+        do {
+            let name = try normalizedFileName()
+            if fileName != name { fileName = name }
+            document = FlagDocument()
+            loadedFileName = name
+            errorText = nil
+            statusText = "Created empty plist for \(name) in memory. Add flags or edit raw XML, then Write."
+            LogCenter.shared.append("[FlagLift] created empty document for \(name)")
+        } catch {
+            errorText = error.localizedDescription
+            statusText = "Could not create a document."
+        }
+    }
+
+    func importLocalFile(url: URL) throws {
+        let name = try normalizedFileName()
+        if fileName != name { fileName = name }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer {
+            if scoped { url.stopAccessingSecurityScopedResource() }
+        }
+        let data = try Data(contentsOf: url)
+        let parsed = try FlagDocument(data: data)
+        document = parsed
+        loadedFileName = name
+        errorText = nil
+        statusText = "Imported \(url.lastPathComponent) (\(data.count) bytes) in memory for \(name). Press Write to send it."
     }
 
     // MARK: - In-memory edits

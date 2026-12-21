@@ -54,4 +54,6 @@ SOFTWARE.
 ## AirLift research
 
 - `0xjohnnydev/airlift` — AirTraffic/ATAirlock Books-sync sandbox escape for iOS 27.0.
+- `jiutinglifeng/airbeep-calltone-research` — `airlift-read-file.patch`, the `al_exploit_read_file` design and its read-channel failure notes.
+- `LinkPass888/AirBeep` — field reports of the AirTraffic read-channel failure; v2.5.1 write-channel-first behavior informed the unverified-write fallback.
 - `rooootdev/blobswap` / `forcequitOS/worse_query` are not included and are not used by FlagLift.
