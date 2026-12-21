@@ -17,7 +17,11 @@ iOS app that uses **AirLift** (the AirTraffic/ATAirlock Books-sync sandbox escap
 - **Tunnel:** a loopback VPN such as LocalDevVPN or SideStore's WireGuard tunnel must be running so the app can reach the device's own RSD port (`10.7.0.1:49152` by default; `127.0.0.1` is rejected by `remotepairingdeviced`).
 - **Build:** macOS with Xcode and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`). The app links an arm64 device-only Rust static library; there is no simulator slice.
 
-## Build
+## Download / build
+
+Prebuilt unsigned IPA: [FlagLift v1.0.0](https://github.com/jaycetheog081-ux/flaglift/releases/tag/v1.0.0) (`FlagLift.ipa`). Sign it with ESign, AltStore, SideStore, or Xcode before installing.
+
+Build from source on macOS:
 
 ```bash
 ./scripts/fetch_airlift.sh     # downloads pinned AirliftFFI + header, verifies SHA-256
