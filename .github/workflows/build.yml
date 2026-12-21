@@ -1,0 +1,33 @@
+name: Build FlagLift IPA
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Fetch pinned AirliftFFI
+        run: bash scripts/fetch_airlift.sh
+
+      - name: Build unsigned arm64 IPA
+        run: bash scripts/build_ipa.sh
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: FlagLift-ipa
+          path: build/FlagLift.ipa
+          if-no-files-found: error

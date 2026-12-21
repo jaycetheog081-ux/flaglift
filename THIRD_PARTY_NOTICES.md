@@ -1,0 +1,57 @@
+# Third-party notices
+
+FlagLift is released under the GNU General Public License v3.0 or later (see `LICENSE`).
+
+## Vendored binary and header
+
+`scripts/fetch_airlift.sh` downloads these files from
+`iOSVNNews/M7C10` at commit `de592e4e9abbcc66ec8ea4d8221f90bc24565774`:
+
+- `vendor/AirliftFFI/ios-arm64/libairlift_ffi.a` (arm64 device static library)
+- `vendor/AirliftFFI/ios-arm64/Headers/airlift.h`
+
+`M7C10` is distributed under GPL-3.0-or-later and is itself a fork/adaptation of
+`WQFiles` and the AirLift FFI work from `Mak5er/AirCard-iOS` (MIT) and the
+original AirLift research by `0xjohnnydev` (`https://github.com/0xjohnnydev/airlift`).
+
+The Rust core includes `idevice` / `idevice-ffi` and other crates whose licenses
+are retained by their authors. See the M7C10 and AirCard-iOS repositories for
+their full notices.
+
+## MIT-licensed source adapted into this repository
+
+`Sources/GrappaHelper.h` and `Sources/GrappaHelper.m` are taken from
+`Mak5er/AirCard-iOS` (`ios-app/GrappaHelper.*`). `Sources/PairingController.swift`,
+`Sources/Utilities.swift`, and `Sources/NetworkStatus.swift` adapt the pairing
+host, Local Network probe, audio keep-alive, and interface detection patterns
+from AirCard-iOS, which in turn adapted its pairing code from SideInstaller's
+`pairing.rs`.
+
+```text
+MIT License
+
+Copyright (c) 2026 Johnny Franks
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## AirLift research
+
+- `0xjohnnydev/airlift` — AirTraffic/ATAirlock Books-sync sandbox escape for iOS 27.0.
+- `rooootdev/blobswap` / `forcequitOS/worse_query` are not included and are not used by FlagLift.

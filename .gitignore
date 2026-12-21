@@ -1,0 +1,6 @@
+build/
+DerivedData/
+FlagLift.xcodeproj/
+.DS_Store
+*.ipa
+vendor/
