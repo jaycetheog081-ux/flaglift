@@ -11,7 +11,7 @@ enum SolariumError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case let .hotd0gUnavailable(code, status, identity):
-            var text = "hotd0g grant failed (code \(code)): \(status)"
+            var text = "Path grant failed: \(status)"
             if let identity, !identity.isEmpty {
                 text += "\n\(identity)"
             }
@@ -118,6 +118,7 @@ final class SolariumManager: ObservableObject {
     @Published private(set) var isWriting = false
     @Published private(set) var carrierReady = false
     @Published private(set) var carrierStateText = "Unknown"
+    @Published private(set) var appGroups: [String] = []
     @Published private(set) var hotd0gStatusText = "Not probed yet"
     @Published private(set) var identityProblem: String?
     @Published private(set) var preferencesExists = false
@@ -135,6 +136,7 @@ final class SolariumManager: ObservableObject {
     // MARK: - hotd0g state
 
     func refreshHotd0gState() {
+        appGroups = fl_app_groups()
         let state = wq_hotdog_carrier_state().rawValue
         switch state {
         case 2:
@@ -147,7 +149,7 @@ final class SolariumManager: ObservableObject {
         carrierReady = wq_hotdog_has_carrier()
         hotd0gStatusText = wq_hotdog_status()
         identityProblem = wq_hotdog_identity_problem()
-        if !identityProblem.isNullOrEmpty {
+        if appGroups.isEmpty && !identityProblem.isNullOrEmpty {
             errorText = identityProblem
         }
     }
@@ -178,17 +180,32 @@ final class SolariumManager: ObservableObject {
         lock.unlock()
         if existing >= 0 { return }
 
-        let handle = wq_hotdog_token(root)
-        if handle < 0 {
-            let status = wq_hotdog_status()
-            let identity = wq_hotdog_identity_problem()
-            LogCenter.shared.append("[FlagLift] hotd0g grant failed for \(root): code \(handle), \(status)")
-            throw SolariumError.hotd0gUnavailable(code: handle, status: status, identity: identity)
+        // worse_query first: works inside LiveContainer / any App Group signed
+        // build and needs no FileProvider carrier.
+        let wqHandle = fl_worse_query_grant(root)
+        if wqHandle >= 0 {
+            lock.lock()
+            grantHandles[root] = wqHandle
+            lock.unlock()
+            LogCenter.shared.append("[FlagLift] worse_query granted \(root) (handle \(wqHandle))")
+            return
         }
-        lock.lock()
-        grantHandles[root] = handle
-        lock.unlock()
-        LogCenter.shared.append("[FlagLift] hotd0g granted \(root) (handle \(handle))")
+        let wqDetail = fl_worse_query_status()
+
+        // hotd0g fallback (needs a FileProvider carrier on iOS 27).
+        let hdHandle = wq_hotdog_token(root)
+        if hdHandle >= 0 {
+            lock.lock()
+            grantHandles[root] = hdHandle
+            lock.unlock()
+            LogCenter.shared.append("[FlagLift] hotd0g granted \(root) (handle \(hdHandle))")
+            return
+        }
+        let hdStatus = wq_hotdog_status()
+        let identity = wq_hotdog_identity_problem()
+        let detail = "worse_query: \(wqDetail)\nhotd0g (code \(hdHandle)): \(hdStatus)"
+        LogCenter.shared.append("[FlagLift] grant failed for \(root): \(detail.replacingOccurrences(of: "\n", with: " | "))")
+        throw SolariumError.hotd0gUnavailable(code: hdHandle, status: detail, identity: identity)
     }
 
     private static func boolFrom(_ value: Any?) -> Bool? {

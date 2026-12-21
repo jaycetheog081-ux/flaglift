@@ -4,5 +4,6 @@
 #import "airlift.h"
 #import "WQHotdog.h"
 #import "WQLocalization.h"
+#import "FLWorseQuery.h"
 
 #endif /* FlagLift_Bridging_Header_h */

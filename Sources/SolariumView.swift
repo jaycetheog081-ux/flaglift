@@ -48,14 +48,23 @@ struct SolariumView: View {
     private var accessSection: some View {
         Section("hotd0g access") {
             HStack(spacing: 10) {
-                Image(systemName: solarium.carrierReady ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
-                    .foregroundStyle(solarium.carrierReady ? .green : .orange)
+                let routeReady = solarium.carrierReady || !solarium.appGroups.isEmpty
+                Image(systemName: routeReady ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
+                    .foregroundStyle(routeReady ? .green : .orange)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(solarium.hasAccess ? "Preferences access active" : "Preferences access not established")
-                    Text("Carrier: \(solarium.carrierStateText)")
+                    Text(solarium.appGroups.isEmpty
+                         ? "Carrier (hotd0g fallback): \(solarium.carrierStateText)"
+                         : "worse_query App Group: \(solarium.appGroups.joined(separator: ", "))")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+            }
+
+            if !solarium.appGroups.isEmpty && !solarium.carrierReady {
+                Text("worse_query is available: no carrier folder is needed for the grants. hotd0g remains the fallback.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
             }
 
             if let identity = solarium.identityProblem, !identity.isEmpty {
@@ -110,7 +119,7 @@ struct SolariumView: View {
             }
 
             if !solarium.hasAccess && !solarium.isReading {
-                Text("This tab does not use AirLift. It asks hotd0g (Siri Shortcuts bookmark resolution) for sandbox extensions on /private/var/Managed Preferences/mobile and /private/var/mobile/Library, then edits .GlobalPreferences.plist in both. No App Group entitlement is needed.")
+                Text("This tab does not use AirLift. It tries worse_query first when the app has an App Group entitlement (normal in LiveContainer/AltStore/SideStore), then falls back to hotd0g with a FileProvider carrier. Grants cover /private/var/Managed Preferences/mobile and /private/var/mobile/Library; .GlobalPreferences.plist is edited in both.")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
@@ -200,8 +209,8 @@ struct SolariumView: View {
 
     private var notesSection: some View {
         Section("Setup / troubleshooting") {
-            Text("1. hotd0g needs a FileProvider carrier: open Files → On My iPhone, create or pick a folder (or make sure iCloud Drive is initialized), then choose that folder with Carrier folder… above. The carrier lets hotd0g request grants outside /var/mobile (Managed Preferences, FeatureFlags) through the PhotosFileProvider traversal.")
-            Text("2. If hotd0g reports XPC 4097 or EPERM: reboot the iPhone; siriactionsd can get stuck. If the identity message names a bundle mismatch, re-sign FlagLift so its application-identifier matches com.flaglift.app.")
+            Text("1. LiveContainer / App Group builds: worse_query needs only the App Group entitlement from your signing profile — no carrier folder. The app shows worse_query App Group above when present. The Photos traversal through hotd0g is the fallback and needs a carrier (pick a folder under On My iPhone with Carrier folder…, or have iCloud Drive initialized).")
+            Text("2. If both routes fail: worse_query refused every App Group candidate and hotd0g reported XPC 4097/EPERM or no carrier. Reboot the iPhone; if the App Group list is empty, re-sign with a profile that grants an App Group (AltStore Classic / SideStore / LiveContainer).")
             Text("3. Some other Liquid Glass keys are ignored on newer builds. The two main keys on this tab are the ones M7C10/Samae mark most reliable on iOS 27. Expect apps to fall back to older/blur or plain black/white surfaces, not a pixel-perfect iOS 18 theme.")
             Text("4. Toggle the main switch off and Apply to write explicit false values back. The pre-write copy of .GlobalPreferences.plist stays in Documents/FlagLiftBackups.")
         }

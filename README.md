@@ -8,7 +8,8 @@ iOS app that uses **AirLift** (the AirTraffic/ATAirlock Books-sync sandbox escap
 - Browse flags by domain, toggle `Bool` and `{"Enabled": <bool>}` entries, edit raw XML, add new flags.
 - Write back through `al_exploit_write_dir`, read the plist back, and compare bytes. Mismatch triggers rollback to the previous remote contents; if the read channel itself is unavailable, the write is reported as submitted without read-back verification.
 - Local backups under `Documents/FlagLiftBackups/` (visible in Files), a canary test for the target directory, and AirTraffic respring.
-- **Solarium tab (v1.3.0):** writes the iOS 27 Liquid Glass switches (`com.apple.SwiftUI.DisableSolarium` and `SolariumForceFallback`) into **both** `/var/Managed Preferences/mobile/.GlobalPreferences.plist` (primary, the domain Nugget/lara/WorkPlot use) and `/private/var/mobile/Library/Preferences/.GlobalPreferences.plist`, using hotd0g grants, with per-domain disk read-back, pre-write backups, and force-restart guidance.
+- **Solarium tab (v1.4.0):** writes the iOS 27 Liquid Glass switches (`com.apple.SwiftUI.DisableSolarium` and `SolariumForceFallback`) into **both** `/var/Managed Preferences/mobile/.GlobalPreferences.plist` (primary, the domain Nugget/lara/WorkPlot use) and `/private/var/mobile/Library/Preferences/.GlobalPreferences.plist`, using hotd0g grants, with per-domain disk read-back, pre-write backups, and force-restart guidance.
+- **LiveContainer / App Group route (v1.4.0):** Solarium grants try **worse_query first** (App Group `Library/Caches` symlink -> containermanagerd token) and only fall back to hotd0g. Under LiveContainer, where a FileProvider carrier folder cannot be picked, worse_query uses the App Group from the signing profile (e.g. SideStore/AltStore groups injected by LiveContainer) and needs no carrier. The LiveContainer stand-in is handled by deriving the real group folder from the issued token, as WQFiles 0.9.17 does.
 
 ## Target / requirements
 
@@ -20,7 +21,7 @@ iOS app that uses **AirLift** (the AirTraffic/ATAirlock Books-sync sandbox escap
 
 ## Download / build
 
-Prebuilt unsigned IPA: [latest release](https://github.com/jaycetheog081-ux/flaglift/releases/latest) (`FlagLift.ipa`). Sign it with ESign, AltStore, SideStore, or Xcode before installing. Solarium writes use hotd0g (no special entitlement; a FileProvider carrier folder is required on iOS 27).
+Prebuilt unsigned IPA: [latest release](https://github.com/jaycetheog081-ux/flaglift/releases/latest) (`FlagLift.ipa`). Sign it with ESign, AltStore, SideStore, or Xcode before installing. Solarium writes try worse_query first (needs an App Group, which LiveContainer/AltStore/SideStore profiles normally provide) and fall back to hotd0g (needs a FileProvider carrier on iOS 27).
 
 Build from source on macOS:
 
@@ -54,7 +55,7 @@ Feature Flags are not the working path for Liquid Glass on iOS 27: the Solarium 
 
 Use the **Solarium tab** instead:
 
-1. Open Files once and create/pick a folder under **On My iPhone** (or initialize iCloud Drive). In the Solarium tab tap **Carrier folder…** and pick it. hotd0g uses it only as a bookmark carrier.
+1. **LiveContainer / App Group sign-ins:** no carrier folder is needed — the Solarium tab shows `worse_query App Group: ...` when the app has an App Group. **Without an App Group:** open Files, create/pick a folder under **On My iPhone** (or initialize iCloud Drive), then tap **Carrier folder…** and pick it for the hotd0g fallback.
 2. Tap **Read preferences**. FlagLift requests hotd0g grants for `/private/var/Managed Preferences/mobile` and `/private/var/mobile/Library`, and reads `.GlobalPreferences.plist` from both domains. The per-domain lines under hotd0g access show what succeeded; **Managed Preferences: read ...** is the one that matters.
 3. Turn on **Disable Liquid Glass (Solarium)** (sets `com.apple.SwiftUI.DisableSolarium = true` and `SolariumForceFallback = true`). Optional keys are below it.
 4. Tap **Apply to .GlobalPreferences.plist**. FlagLift snapshots both existing files to `Documents/FlagLiftBackups/`, writes binary plists to both domains, and reads each back up to 4 times to beat `cfprefsd`. Apply is only reported as saved when **Managed Preferences** verified.
@@ -151,4 +152,5 @@ GPL-3.0-or-later. See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PART
 - **On-device pairing host pattern** — SideInstaller / AirCard-iOS pairing implementation (`ALPairReadyCb`, `ALPairPinCb`, Bonjour `NetService` advertising).
 - **GrappaHelper.{h,m}** — Mak5er/AirCard-iOS (MIT).
 - **hotd0g / WQHotdog implementation** — Simon Münch (`lostfnm/hotd0g`) and kolbicz/WQFiles (`WQFiles`), GPL-3.0-or-later, vendored here as `Sources/WQHotdog.{h,m}`, `WQAccessSafety.h`, `WQLocalization.{h,m}`.
+- **worse_query fallback** — Taj C (`forcequitOS/worse_query`), GPL-3.0-or-later; App Group selection and LiveContainer stand-in handling follow WQFiles 0.9.17 (`Sources/FLWorseQuery.{h,m}`).
 - **Liquid Glass keys** — Nugget, lara (`rooootdev/lara`), WorkPlot (`gievano/WorkPlot`), M7C10/Samae (`com.apple.SwiftUI.DisableSolarium`, `SolariumForceFallback` in `.GlobalPreferences.plist`) and Nugget/EnsWilde feature-flag history.
