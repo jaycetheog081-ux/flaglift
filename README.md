@@ -8,8 +8,8 @@ iOS app that uses **AirLift** (the AirTraffic/ATAirlock Books-sync sandbox escap
 - Browse flags by domain, toggle `Bool` and `{"Enabled": <bool>}` entries, edit raw XML, add new flags.
 - Write back through `al_exploit_write_dir`, read the plist back, and compare bytes. Mismatch triggers rollback to the previous remote contents; if the read channel itself is unavailable, the write is reported as submitted without read-back verification.
 - Local backups under `Documents/FlagLiftBackups/` (visible in Files), a canary test for the target directory, and AirTraffic respring.
-- **Solarium tab (v1.4.0):** writes the iOS 27 Liquid Glass switches (`com.apple.SwiftUI.DisableSolarium` and `SolariumForceFallback`) into **both** `/var/Managed Preferences/mobile/.GlobalPreferences.plist` (primary, the domain Nugget/lara/WorkPlot use) and `/private/var/mobile/Library/Preferences/.GlobalPreferences.plist`, using hotd0g grants, with per-domain disk read-back, pre-write backups, and force-restart guidance.
-- **LiveContainer / App Group route (v1.4.0):** Solarium grants try **worse_query first** (App Group `Library/Caches` symlink -> containermanagerd token) and only fall back to hotd0g. Under LiveContainer, where a FileProvider carrier folder cannot be picked, worse_query uses the App Group from the signing profile (e.g. SideStore/AltStore groups injected by LiveContainer) and needs no carrier. The LiveContainer stand-in is handled by deriving the real group folder from the issued token, as WQFiles 0.9.17 does.
+- **Solarium tab (v1.3.0 Remastered):** rebased on v1.2.0's working Solarium write path (`/private/var/mobile/Library/Preferences/.GlobalPreferences.plist`), still attempts the Managed Preferences copy when a grant is available, and adds the remaining border/rim cleanup keys: `UISolariumFloatingContentViewUnfocusedBorderOpacity` / `UISolariumFloatingContentViewSpecularHighlightOpacity` = 0.0, `SBDisableFolderSpecular`, `SBUseFlatIconsEverywhere`, `SBDisableSpecularEverywhere` (+ LSS assertion), `SBDisableDockSpecular`, `SBDisableWidgetSpecular`, `SBExcludeAllClearGlassShadows`, `SBDisallowGlassButtons`.
+- **LiveContainer / App Group route:** Solarium grants try **worse_query first** (App Group `Library/Caches` symlink -> containermanagerd token) and only fall back to hotd0g. Under LiveContainer, where a FileProvider carrier folder cannot be picked, worse_query uses the App Group from the signing profile (e.g. SideStore/AltStore groups injected by LiveContainer) and needs no carrier. The LiveContainer stand-in is handled by deriving the real group folder from the issued token, as WQFiles 0.9.17 does.
 
 ## Target / requirements
 
@@ -56,13 +56,20 @@ Feature Flags are not the working path for Liquid Glass on iOS 27: the Solarium 
 Use the **Solarium tab** instead:
 
 1. **LiveContainer / App Group sign-ins:** no carrier folder is needed — the Solarium tab shows `worse_query App Group: ...` when the app has an App Group. **Without an App Group:** open Files, create/pick a folder under **On My iPhone** (or initialize iCloud Drive), then tap **Carrier folder…** and pick it for the hotd0g fallback.
-2. Tap **Read preferences**. FlagLift requests hotd0g grants for `/private/var/Managed Preferences/mobile` and `/private/var/mobile/Library`, and reads `.GlobalPreferences.plist` from both domains. The per-domain lines under hotd0g access show what succeeded; **Managed Preferences: read ...** is the one that matters.
-3. Turn on **Disable Liquid Glass (Solarium)** (sets `com.apple.SwiftUI.DisableSolarium = true` and `SolariumForceFallback = true`). Optional keys are below it.
-4. Tap **Apply to .GlobalPreferences.plist**. FlagLift snapshots both existing files to `Documents/FlagLiftBackups/`, writes binary plists to both domains, and reads each back up to 4 times to beat `cfprefsd`. Apply is only reported as saved when **Managed Preferences** verified.
-5. **Force-restart** the iPhone: Volume Up, Volume Down, hold Side button until the Apple logo. Do not just respring.
-6. After boot, open FlagLift → Solarium → **Read preferences** and confirm the two primary keys still read true. If they were flushed, Apply again and force-restart immediately. If **Read preferences** works but the UI is unchanged, the keys persisted and that build is not honouring them — check for an iOS update that re-enables the old UI path.
+2. Tap **Read preferences**. It reads `.GlobalPreferences.plist` from `/private/var/mobile/Library/Preferences/` (v1.2.0 path) and, when reachable, `/private/var/Managed Preferences/mobile/`.
+3. Turn on **Disable Liquid Glass (Solarium)**. This writes `com.apple.SwiftUI.DisableSolarium = true`, `SolariumForceFallback = true`, and arms the border cleanup set.
+4. If any rims remain, check **Border cleanup (remastered)**: one tap enables all border/rim switches:
+   - **CC borders:** `UISolariumFloatingContentViewUnfocusedBorderOpacity = 0.0`, `UISolariumFloatingContentViewSpecularHighlightOpacity = 0.0`, `SBDisallowGlassButtons`, `SBDisableSpecularEverywhere` + `SBDisableSpecularEverywhereUsingLSSAssertion`
+   - **Folder borders:** `SBDisableFolderSpecular`
+   - **Icon borders:** `SBUseFlatIconsEverywhere`
+   - **Dock / widget rims / shadows:** `SBDisableDockSpecular`, `SBDisableWidgetSpecular`, `SBExcludeAllClearGlassShadows`
+5. Tap **Apply to .GlobalPreferences.plist**. FlagLift snapshots the original file to `Documents/FlagLiftBackups/`, writes binary plists, and verifies read-back up to 4 times. Apply succeeds when at least one reachable copy is written and verified.
+6. **Respring SpringBoard.** On the v1.2.0 path the Solarium switches take effect after a respring; a full force-restart (Volume Up, Volume Down, hold Side button) is the fallback when the UI does not refresh.
+7. Reopen **Solarium → Read preferences** to confirm the switches persisted. Toggle switches off and Apply to write false values back; numeric opacity keys are removed when their toggles are off.
 
-v1.2.0 wrote only `/private/var/mobile/Library/Preferences/.GlobalPreferences.plist`, which is why it reported success and verified its own file but had no visible effect: Nugget, lara and WorkPlot write the system-wide switch to `/var/Managed Preferences/mobile/.GlobalPreferences.plist`. v1.3.0 fixes that. The FeatureFlags page ("Flags" tab) still works for other flags; expect older/blur or plain black/white fallback surfaces in some system UI, not a pixel-perfect iOS 18 theme.
+**Version note:** v1.3.0 Remastered replaces the earlier v1.3.0/v1.4.0 line and is based on v1.2.0's working write path, with the grant fallbacks (worse_query then hotd0g) and the border cleanup keys added. The FeatureFlags page ("Flags" tab) still works for other flags; expect older/blur or plain black/white fallback surfaces plus possible Control Center layout glitches, not a pixel-perfect iOS 18 theme.
+
+The FeatureFlags page ("Flags" tab) still works for other flags; expect older/blur or plain black/white fallback surfaces in some system UI, not a pixel-perfect iOS 18 theme.
 
 Tap **Canary test** to have AirLift create and recover a random file inside `/private/var/preferences/FeatureFlags`; this is the quickest way to verify that the current build and tunnel allow writes there.
 
@@ -153,4 +160,4 @@ GPL-3.0-or-later. See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PART
 - **GrappaHelper.{h,m}** — Mak5er/AirCard-iOS (MIT).
 - **hotd0g / WQHotdog implementation** — Simon Münch (`lostfnm/hotd0g`) and kolbicz/WQFiles (`WQFiles`), GPL-3.0-or-later, vendored here as `Sources/WQHotdog.{h,m}`, `WQAccessSafety.h`, `WQLocalization.{h,m}`.
 - **worse_query fallback** — Taj C (`forcequitOS/worse_query`), GPL-3.0-or-later; App Group selection and LiveContainer stand-in handling follow WQFiles 0.9.17 (`Sources/FLWorseQuery.{h,m}`).
-- **Liquid Glass keys** — Nugget, lara (`rooootdev/lara`), WorkPlot (`gievano/WorkPlot`), M7C10/Samae (`com.apple.SwiftUI.DisableSolarium`, `SolariumForceFallback` in `.GlobalPreferences.plist`) and Nugget/EnsWilde feature-flag history.
+- **Liquid Glass keys** — Nugget, lara (`rooootdev/lara`), WorkPlot (`gievano/WorkPlot`), M7C10/Samae (`com.apple.SwiftUI.DisableSolarium`, `SolariumForceFallback` in `.GlobalPreferences.plist`), Facet (`huami1314/Facet` — per-surface specular/border keys and opacity keys verified on iOS 27), and Nugget/EnsWilde feature-flag history.

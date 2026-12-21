@@ -56,11 +56,18 @@ final class SolariumManager: ObservableObject {
 
     static let preferencesPath = "/private/var/Managed Preferences/mobile/.GlobalPreferences.plist"
 
+    enum Category: String {
+        case primary
+        case borders
+        case optional
+    }
+
     struct ToggleSpec: Identifiable, Hashable {
         let id: String
         let title: String
         let detail: String
-        let primary: Bool
+        let category: Category
+        var isNumericZero: Bool = false
     }
 
     static let disableGlassKeys = [
@@ -73,45 +80,111 @@ final class SolariumManager: ObservableObject {
             id: "com.apple.SwiftUI.DisableSolarium",
             title: "Disable Liquid Glass (SwiftUI)",
             detail: "System-wide SwiftUI opt-out. The original Nugget Disable Solarium switch.",
-            primary: true
+            category: .primary
         ),
         ToggleSpec(
             id: "SolariumForceFallback",
             title: "Solarium Force Fallback",
             detail: "Forces the pre-Liquid Glass rendering path. Paired with DisableSolarium; the two most reliable switches.",
-            primary: true
+            category: .primary
         ),
         ToggleSpec(
-            id: "com.apple.SwiftUI.IgnoreSolariumLinkedOnCheck",
-            title: "Ignore Solarium Linked-On Check",
-            detail: "Optional: lets older linked SDK paths bypass the glass gate.",
-            primary: false
+            id: "UISolariumFloatingContentViewUnfocusedBorderOpacity",
+            title: "Zero unfocused border opacity",
+            detail: "Writes 0.0. Removes the outline border on UIKit floating content views — the remaining Control Center tile borders.",
+            category: .borders,
+            isNumericZero: true
+        ),
+        ToggleSpec(
+            id: "UISolariumFloatingContentViewSpecularHighlightOpacity",
+            title: "Zero specular highlight opacity",
+            detail: "Writes 0.0. Removes the bright specular highlight edge on Control Center / floating UI.",
+            category: .borders,
+            isNumericZero: true
+        ),
+        ToggleSpec(
+            id: "SBDisableFolderSpecular",
+            title: "Remove folder rim highlight",
+            detail: "Strips the specular highlight border around Home Screen folders while keeping glass blur.",
+            category: .borders
+        ),
+        ToggleSpec(
+            id: "SBUseFlatIconsEverywhere",
+            title: "Flat Home Screen icons",
+            detail: "Disables layered glass sheen on app icons; targets the remaining icon edge borders.",
+            category: .borders
+        ),
+        ToggleSpec(
+            id: "SBDisableSpecularEverywhere",
+            title: "Remove specular highlights everywhere",
+            detail: "Suppresses Liquid Glass specular shine rims across all SpringBoard surfaces (CC, folders, icons, Dock, widgets).",
+            category: .borders
+        ),
+        ToggleSpec(
+            id: "SBDisableSpecularEverywhereUsingLSSAssertion",
+            title: "Specular removal LSS assertion",
+            detail: "Companion SpringBoard key Facet sets together with SBDisableSpecularEverywhere.",
+            category: .borders
+        ),
+        ToggleSpec(
+            id: "SBDisableDockSpecular",
+            title: "Remove Dock rim highlight",
+            detail: "Strips the bright specular border on the Home Screen Dock.",
+            category: .borders
+        ),
+        ToggleSpec(
+            id: "SBDisableWidgetSpecular",
+            title: "Remove widget rim highlight",
+            detail: "Strips the specular highlight rim around Home Screen widgets.",
+            category: .borders
+        ),
+        ToggleSpec(
+            id: "SBExcludeAllClearGlassShadows",
+            title: "Remove clear glass drop shadows",
+            detail: "Removes the dark drop shadows behind clear Liquid Glass elements.",
+            category: .borders
+        ),
+        ToggleSpec(
+            id: "SBDisallowGlassButtons",
+            title: "Disallow glass buttons",
+            detail: "Stops SpringBoard buttons (including Control Center controls) from using the Liquid Glass material.",
+            category: .borders
+        ),
+        ToggleSpec(
+            id: "SBDisableGlassDock",
+            title: "Disable Liquid Glass Dock",
+            detail: "Reverts the Home Screen Dock from Liquid Glass back to the classic frosted blur bar.",
+            category: .optional
         ),
         ToggleSpec(
             id: "SBDisallowGlassTime",
             title: "No Liquid Clock",
-            detail: "Optional SpringBoard key: disallow the glass lock-screen clock.",
-            primary: false
-        ),
-        ToggleSpec(
-            id: "SBDisableGlassDock",
-            title: "No Liquid Dock",
-            detail: "Optional SpringBoard key: disallow the glass Dock.",
-            primary: false
-        ),
-        ToggleSpec(
-            id: "SBDisallowGlassButtons",
-            title: "No Liquid Glass Buttons",
-            detail: "Optional SpringBoard key: disallow glass buttons.",
-            primary: false
+            detail: "Disallows the Liquid Glass lock-screen clock.",
+            category: .optional
         ),
         ToggleSpec(
             id: "SBDisallowGlassLockScreen",
             title: "No Liquid Glass Lock Screen",
-            detail: "Optional SpringBoard key: disallow glass on the Lock Screen.",
-            primary: false
+            detail: "Turns off Liquid Glass treatment across Lock Screen controls.",
+            category: .optional
+        ),
+        ToggleSpec(
+            id: "UISolariumForceFallback",
+            title: "UIKit Solarium Force Fallback",
+            detail: "UIKit-side companion for SolariumForceFallback; frosted gray fallback material.",
+            category: .optional
+        ),
+        ToggleSpec(
+            id: "com.apple.SwiftUI.IgnoreSolariumLinkedOnCheck",
+            title: "Ignore Solarium Linked-On Check",
+            detail: "Lets older linked SDK paths pass the glass gate. Usually off when disabling Liquid Glass.",
+            category: .optional
         )
     ]
+
+    static var borderKeys: [String] {
+        toggles.filter { $0.category == .borders }.map { $0.id }
+    }
 
     @Published private(set) var hasAccess = false
     @Published private(set) var isReading = false
@@ -219,6 +292,18 @@ final class SolariumManager: ObservableObject {
         return nil
     }
 
+    private static func isZeroNumber(_ value: Any?) -> Bool {
+        guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID() else {
+            return false
+        }
+        return number.doubleValue == 0.0
+    }
+
+    private static func toggleValue(_ spec: ToggleSpec, in dict: [String: Any]) -> Bool {
+        if spec.isNumericZero { return isZeroNumber(dict[spec.id]) }
+        return boolFrom(dict[spec.id]) ?? false
+    }
+
     private func readPreferencesDict(at path: String) throws -> (dict: [String: Any], data: Data?) {
         let url = URL(fileURLWithPath: path)
         let data: Data?
@@ -282,7 +367,7 @@ final class SolariumManager: ObservableObject {
                 do {
                     try self.ensureGrant(for: target.grantRoot)
                     let (dict, data) = try self.readPreferencesDict(at: target.path)
-                    let count = Self.toggles.filter { Self.boolFrom(dict[$0.id]) == true }.count
+                    let count = Self.toggles.filter { Self.toggleValue($0, in: dict) }.count
                     let fileName = URL(fileURLWithPath: target.path).lastPathComponent
                     let line = data == nil
                         ? "\(target.label): \(fileName) does not exist yet"
@@ -306,12 +391,11 @@ final class SolariumManager: ObservableObject {
             let dict = authoritative?.dict ?? [:]
             var diskValues: [String: Bool] = [:]
             for spec in Self.toggles {
-                diskValues[spec.id] = Self.boolFrom(dict[spec.id]) ?? false
+                diskValues[spec.id] = Self.toggleValue(spec, in: dict)
             }
 
             let lines = results.map(\.line)
             let readable = Set(results.filter { $0.ok }.map { $0.target.id })
-            let managedOK = results.first { $0.target.id == "managed" }?.ok ?? false
 
             DispatchQueue.main.async {
                 self.isReading = false
@@ -324,15 +408,11 @@ final class SolariumManager: ObservableObject {
                 self.refreshHotd0gState()
 
                 if let authoritative {
-                    self.statusText = "Read \(authoritative.target.label) — \(diskValues.values.filter { $0 }.count) of \(Self.toggles.count) known keys true."
+                    self.statusText = "Read \(authoritative.target.label) — \(diskValues.values.filter { $0 }.count) of \(Self.toggles.count) known switches active."
                     self.errorText = nil
                 } else {
                     self.statusText = "Reading preferences failed for both domains."
                     self.errorText = lines.joined(separator: "\n")
-                }
-                if managedOK == false && !readable.isEmpty {
-                    let managedLine = lines.first { $0.hasPrefix("Managed Preferences:") } ?? "Managed Preferences unavailable"
-                    self.errorText = "Managed Preferences is not reachable, so the system-wide Solarium switches may not take effect. \(managedLine)"
                 }
                 for line in lines {
                     LogCenter.shared.append("[FlagLift] \(line)")
@@ -349,6 +429,23 @@ final class SolariumManager: ObservableObject {
 
     func setPrimaryEnabled(_ enabled: Bool) {
         for key in Self.disableGlassKeys {
+            pending[key] = enabled
+        }
+        // Turning the main disable switch on also arms the border cleanup set;
+        // individual border keys can still be toggled afterwards.
+        if enabled {
+            for key in Self.borderKeys {
+                pending[key] = true
+            }
+        }
+    }
+
+    func isBorderCleanupEnabled() -> Bool {
+        Self.borderKeys.allSatisfy { pending[$0] == true }
+    }
+
+    func setBorderCleanupEnabled(_ enabled: Bool) {
+        for key in Self.borderKeys {
             pending[key] = enabled
         }
     }
@@ -400,10 +497,18 @@ final class SolariumManager: ObservableObject {
                     var updated = original
                     var changedKeys: [String: Bool] = [:]
                     for spec in Self.toggles {
-                        let wasOn = Self.boolFrom(original[spec.id]) ?? false
+                        let wasOn = Self.toggleValue(spec, in: original)
                         let wantOn = wanted[spec.id] ?? false
                         if wantOn != wasOn {
-                            updated[spec.id] = wantOn
+                            if spec.isNumericZero {
+                                if wantOn {
+                                    updated[spec.id] = 0.0
+                                } else {
+                                    updated.removeValue(forKey: spec.id)
+                                }
+                            } else {
+                                updated[spec.id] = wantOn
+                            }
                             changedKeys[spec.id] = wantOn
                         }
                     }
@@ -431,7 +536,8 @@ final class SolariumManager: ObservableObject {
                             Thread.sleep(forTimeInterval: 0.4)
                             let (check, _) = try self.readPreferencesDict(at: target.path)
                             let ok = changedKeys.allSatisfy { pair in
-                                (Self.boolFrom(check[pair.key]) ?? false) == pair.value
+                                guard let spec = Self.toggles.first(where: { $0.id == pair.key }) else { return false }
+                                return Self.toggleValue(spec, in: check) == pair.value
                             }
                             if ok {
                                 verified = true
@@ -470,7 +576,7 @@ final class SolariumManager: ObservableObject {
             let dict = authoritative?.dict ?? [:]
             var diskValues: [String: Bool] = [:]
             for spec in Self.toggles {
-                diskValues[spec.id] = Self.boolFrom(dict[spec.id]) ?? false
+                diskValues[spec.id] = Self.toggleValue(spec, in: dict)
             }
 
             let lines = results.map(\.line)
@@ -488,12 +594,12 @@ final class SolariumManager: ObservableObject {
                 self.targetStatusLines = lines
                 self.refreshHotd0gState()
 
-                if managedResult?.ok == true && anyOK {
+                if anyOK {
                     self.errorText = nil
-                    self.statusText = "Saved and verified \(lines.filter { $0.contains("wrote") }.joined(separator: "; ")). Force-restart the iPhone now: Volume Up, Volume Down, hold Side button until the Apple logo. Do not just respring."
-                } else if anyOK {
-                    self.statusText = "Wrote at least one domain, but Managed Preferences did not verify."
-                    self.errorText = "Managed Preferences is the domain iOS reads for Solarium. Without it, the visual change may not apply.\n" + lines.joined(separator: "\n")
+                    self.statusText = "Saved and verified \(lines.filter { $0.contains("wrote") }.joined(separator: "; ")). Respring SpringBoard to apply (or force-restart if the UI does not refresh)."
+                } else if results.allSatisfy({ $0.ok }) {
+                    self.errorText = nil
+                    self.statusText = "Preferences already up to date."
                 } else {
                     self.statusText = "Applying preferences did not verify."
                     self.errorText = lines.joined(separator: "\n")

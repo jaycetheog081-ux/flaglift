@@ -10,6 +10,7 @@ struct SolariumView: View {
             List {
                 accessSection
                 primarySection
+                borderSection
                 advancedSection
                 applySection
                 notesSection
@@ -119,7 +120,7 @@ struct SolariumView: View {
             }
 
             if !solarium.hasAccess && !solarium.isReading {
-                Text("This tab does not use AirLift. It tries worse_query first when the app has an App Group entitlement (normal in LiveContainer/AltStore/SideStore), then falls back to hotd0g with a FileProvider carrier. Grants cover /private/var/Managed Preferences/mobile and /private/var/mobile/Library; .GlobalPreferences.plist is edited in both.")
+                Text("This tab does not use AirLift. It tries worse_query first when the app has an App Group entitlement (normal in LiveContainer/AltStore/SideStore), then falls back to hotd0g with a FileProvider carrier. Grants cover /private/var/mobile/Library and, when reachable, /private/var/Managed Preferences/mobile.")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
@@ -143,13 +144,49 @@ struct SolariumView: View {
         } header: {
             Text("Liquid Glass")
         } footer: {
-            Text("Nugget, lara and WorkPlot write the system-wide Liquid Glass switch into /var/Managed Preferences/mobile/.GlobalPreferences.plist. v1.2.0 only wrote /var/mobile/Library/Preferences, which is why Read/Apply looked successful but had no effect. v1.3.0 writes the Managed Preferences copy first and the mobile Library copy second.")
+            Text("Remastered 1.3.0 keeps v1.2.0's working Solarium path (mobile Library .GlobalPreferences.plist via hotd0g) and also writes /var/Managed Preferences/mobile/.GlobalPreferences.plist when a grant is available (worse_query or hotd0g). Apply succeeds when either copy is written and verified; respring SpringBoard to apply.")
+        }
+    }
+
+    private var borderSection: some View {
+        Section {
+            Toggle(isOn: Binding(
+                get: { solarium.isBorderCleanupEnabled() },
+                set: { solarium.setBorderCleanupEnabled($0) }
+            )) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Remove remaining borders (CC, folders, icons)")
+                    Text("One tap sets every border / rim switch below and zeroes the UIKit floating-content border and specular opacities.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .disabled(!solarium.hasAccess)
+
+            ForEach(SolariumManager.toggles.filter { $0.category == .borders }) { spec in
+                Toggle(isOn: Binding(
+                    get: { solarium.pending[spec.id] ?? false },
+                    set: { solarium.setToggle(id: spec.id, enabled: $0) }
+                )) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(spec.title)
+                        Text(spec.detail)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .disabled(!solarium.hasAccess)
+            }
+        } header: {
+            Text("Border cleanup (remastered)")
+        } footer: {
+            Text("Keys verified against iOS 27 SpringBoardFoundation/UIKitCore: SBDisableFolderSpecular (folder borders), SBUseFlatIconsEverywhere (icon borders), SBDisableSpecularEverywhere + SBDisableSpecularEverywhereUsingLSSAssertion (CC/folder/icon rims), SBDisableDockSpecular, SBDisableWidgetSpecular, SBExcludeAllClearGlassShadows, SBDisallowGlassButtons, and UISolariumFloatingContentViewUnfocusedBorderOpacity / UISolariumFloatingContentViewSpecularHighlightOpacity = 0.0. UIKit reads the two numeric keys from the mobile preferences domain.")
         }
     }
 
     private var advancedSection: some View {
         Section("Optional keys") {
-            ForEach(SolariumManager.toggles.filter { !$0.primary }) { spec in
+            ForEach(SolariumManager.toggles.filter { $0.category == .optional }) { spec in
                 Toggle(isOn: Binding(
                     get: { solarium.pending[spec.id] ?? false },
                     set: { solarium.setToggle(id: spec.id, enabled: $0) }
@@ -203,7 +240,7 @@ struct SolariumView: View {
         } header: {
             Text("Apply")
         } footer: {
-            Text("After a successful Apply (both domains verified), force-restart the iPhone: press Volume Up, press Volume Down, then hold the Side button until the Apple logo. Do not just respring. After boot, open FlagLift → Solarium → Read preferences to confirm the keys persisted on disk. If Managed Preferences reports FAILED, write the same keys there with another tool; without that copy the switch may not take effect.")
+            Text("After a successful Apply, respring SpringBoard — on the v1.2.0 path the Solarium switches take effect after a respring. If the UI does not refresh, force-restart: Volume Up, Volume Down, hold Side button until the Apple logo. Then open Solarium → Read preferences to confirm the keys persisted. If one domain reports FAILED, the other may still have applied; the status lines show which copy verified.")
         }
     }
 
@@ -211,8 +248,8 @@ struct SolariumView: View {
         Section("Setup / troubleshooting") {
             Text("1. LiveContainer / App Group builds: worse_query needs only the App Group entitlement from your signing profile — no carrier folder. The app shows worse_query App Group above when present. The Photos traversal through hotd0g is the fallback and needs a carrier (pick a folder under On My iPhone with Carrier folder…, or have iCloud Drive initialized).")
             Text("2. If both routes fail: worse_query refused every App Group candidate and hotd0g reported XPC 4097/EPERM or no carrier. Reboot the iPhone; if the App Group list is empty, re-sign with a profile that grants an App Group (AltStore Classic / SideStore / LiveContainer).")
-            Text("3. Some other Liquid Glass keys are ignored on newer builds. The two main keys on this tab are the ones M7C10/Samae mark most reliable on iOS 27. Expect apps to fall back to older/blur or plain black/white surfaces, not a pixel-perfect iOS 18 theme.")
-            Text("4. Toggle the main switch off and Apply to write explicit false values back. The pre-write copy of .GlobalPreferences.plist stays in Documents/FlagLiftBackups.")
+            Text("3. Remastered 1.3.0 order: enable the main Solarium switch first, then Border cleanup if any rims remain. Respring after Apply; some surfaces need a SpringBoard refresh or full restart to drop cached material recipes.")
+            Text("4. Toggle the switches off and Apply to write explicit false values / remove the numeric opacity keys. Pre-write copies stay in Documents/FlagLiftBackups. Control Center may still show static layout glitches after disabling Solarium; those are a known iOS 27 bug, not a missing key.")
         }
         .font(.footnote)
         .foregroundStyle(.secondary)
