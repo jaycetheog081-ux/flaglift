@@ -84,7 +84,7 @@ struct SolariumView: View {
                  ? "cfprefsd sync: available (caches flushed before/after writes)"
                  : "cfprefsd sync: private symbol unavailable — using multi-round re-assert only")
                 .font(.caption2)
-                .foregroundStyle(solarium.cfprefsdFlushAvailable ? .secondary : .orange)
+                .foregroundStyle(solarium.cfprefsdFlushAvailable ? Color.secondary : Color.orange)
 
             HStack {
                 Button {

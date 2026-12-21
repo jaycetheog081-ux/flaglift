@@ -11,7 +11,7 @@ enum SolariumError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case let .hotd0gUnavailable(code, status, identity):
+        case let .hotd0gUnavailable(_, status, identity):
             var text = "Path grant failed: \(status)"
             if let identity, !identity.isEmpty {
                 text += "\n\(identity)"
