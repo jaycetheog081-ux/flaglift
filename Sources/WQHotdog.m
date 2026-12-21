@@ -308,6 +308,11 @@ static NSString *const kContainersRoot = @"/private/var/mobile/Containers";
 static NSString *const kMediaRoot = @"/private/var/mobile/Media";
 static NSString *const kLibraryRoot = @"/private/var/mobile/Library";
 static NSString *const kMobileRoot = @"/private/var/mobile";
+// FlagLift extension: Nugget/lara/WorkPlot's system-wide Liquid Glass switches
+// live in /var/Managed Preferences/mobile/.GlobalPreferences.plist (and general
+// FeatureFlags in /var/preferences/FeatureFlags), both outside /var/mobile.
+static NSString *const kManagedRoot = @"/private/var/Managed Preferences/mobile";
+static NSString *const kFeatureFlagsRoot = @"/private/var/preferences/FeatureFlags";
 static NSString *const kPhotosProvider = @"com.apple.mobileslideshow.PhotosFileProvider";
 static NSString *const kLocalStorageProvider = @"com.apple.FileProvider.LocalStorage";
 
@@ -334,7 +339,9 @@ BOOL wq_hotdog_supports(NSString *path)
     BOOL supported = [canonical isEqualToString:kMobileRoot] ||
                      wq_hd_under(canonical, kContainersRoot) ||
                      wq_hd_under(canonical, kMediaRoot) ||
-                     wq_hd_under(canonical, kLibraryRoot);
+                     wq_hd_under(canonical, kLibraryRoot) ||
+                     wq_hd_under(canonical, kManagedRoot) ||
+                     wq_hd_under(canonical, kFeatureFlagsRoot);
     // A path under mobile that normalization turned into an unsupported
     // spelling is exactly the bug that made hotd0g skip silently on iOS 18.
     if (!supported && ([canonical hasPrefix:@"/private/var/mobile"] || [canonical hasPrefix:@"/var/mobile"]))
@@ -357,6 +364,11 @@ static __attribute__((unused)) NSString *wq_hd_photos_item(NSString *canonical)
     if ([canonical isEqualToString:kContainersRoot]) return @"../../../..";
     if ([canonical hasPrefix:[kContainersRoot stringByAppendingString:@"/"]])
         return [@"../../../../" stringByAppendingString:[canonical substringFromIndex:kContainersRoot.length + 1]];
+    // FlagLift: climb one level above /private/var/mobile into /private/var,
+    // then descend into Managed Preferences or the preferences tree.
+    if (wq_hd_under(canonical, kManagedRoot) || wq_hd_under(canonical, kFeatureFlagsRoot)) {
+        return [@"../../../../../.." stringByAppendingString:[canonical substringFromIndex:@"/private/var".length]];
+    }
     return nil;
 }
 
@@ -1655,6 +1667,13 @@ static int64_t wq_hd_try_fid(NSString *canonical, NSString **outError)
 {
     if (!wq_hotdog_supports(canonical)) {
         if (outError) *outError = @"unsupported path";
+        return -1;
+    }
+    // LocalStorage's fid walk is scoped to the mobile home; Managed
+    // Preferences and FeatureFlags are reached through Photos traversal or
+    // the plain bookmark fallback instead of an 8-second inode search.
+    if (wq_hd_under(canonical, kManagedRoot) || wq_hd_under(canonical, kFeatureFlagsRoot)) {
+        if (outError) *outError = @"outside mobile fid tree";
         return -1;
     }
     unsigned long long ino = wq_hd_inode(canonical);

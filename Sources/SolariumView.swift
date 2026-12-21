@@ -102,8 +102,15 @@ struct SolariumView: View {
                     .foregroundStyle(.secondary)
             }
 
+            ForEach(solarium.targetStatusLines, id: \.self) { line in
+                Text(line)
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(line.contains("FAILED") || line.contains("NOT VERIFIED") ? .red : .secondary)
+                    .textSelection(.enabled)
+            }
+
             if !solarium.hasAccess && !solarium.isReading {
-                Text("This tab does not use AirLift. It asks hotd0g (Siri Shortcuts bookmark resolution) for a sandbox extension on /private/var/mobile/Library, then edits Preferences/.GlobalPreferences.plist directly. No App Group entitlement is needed.")
+                Text("This tab does not use AirLift. It asks hotd0g (Siri Shortcuts bookmark resolution) for sandbox extensions on /private/var/Managed Preferences/mobile and /private/var/mobile/Library, then edits .GlobalPreferences.plist in both. No App Group entitlement is needed.")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
@@ -118,7 +125,7 @@ struct SolariumView: View {
             )) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Disable Liquid Glass (Solarium)")
-                    Text("Sets com.apple.SwiftUI.DisableSolarium and SolariumForceFallback in the mobile global preferences domain.")
+                    Text("Sets com.apple.SwiftUI.DisableSolarium and SolariumForceFallback in /var/Managed Preferences/mobile/.GlobalPreferences.plist and the mobile Library Preferences copy.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -127,7 +134,7 @@ struct SolariumView: View {
         } header: {
             Text("Liquid Glass")
         } footer: {
-            Text("The Solarium Feature Flags (SwiftUI/Solarium, IconServices/EnhancedGlass, Photos/SolariumGridMagicPocket, etc.) were an iOS 26.0–26.1 method and used bare booleans, not this app's FeatureFlags plist. On iOS 27 the reliable switch is the global preferences pair written here.")
+            Text("Nugget, lara and WorkPlot write the system-wide Liquid Glass switch into /var/Managed Preferences/mobile/.GlobalPreferences.plist. v1.2.0 only wrote /var/mobile/Library/Preferences, which is why Read/Apply looked successful but had no effect. v1.3.0 writes the Managed Preferences copy first and the mobile Library copy second.")
         }
     }
 
@@ -187,13 +194,13 @@ struct SolariumView: View {
         } header: {
             Text("Apply")
         } footer: {
-            Text("After a successful Apply, force-restart the iPhone: press Volume Up, press Volume Down, then hold the Side button until the Apple logo. Do not just respring. cfprefsd caches .GlobalPreferences and can flush the old values back if you wait; if the toggles revert, Apply again and force-restart immediately.")
+            Text("After a successful Apply (both domains verified), force-restart the iPhone: press Volume Up, press Volume Down, then hold the Side button until the Apple logo. Do not just respring. After boot, open FlagLift → Solarium → Read preferences to confirm the keys persisted on disk. If Managed Preferences reports FAILED, write the same keys there with another tool; without that copy the switch may not take effect.")
         }
     }
 
     private var notesSection: some View {
         Section("Setup / troubleshooting") {
-            Text("1. hotd0g needs a FileProvider carrier: open Files → On My iPhone, create or pick a folder (or make sure iCloud Drive is initialized), then choose that folder with Carrier folder… above.")
+            Text("1. hotd0g needs a FileProvider carrier: open Files → On My iPhone, create or pick a folder (or make sure iCloud Drive is initialized), then choose that folder with Carrier folder… above. The carrier lets hotd0g request grants outside /var/mobile (Managed Preferences, FeatureFlags) through the PhotosFileProvider traversal.")
             Text("2. If hotd0g reports XPC 4097 or EPERM: reboot the iPhone; siriactionsd can get stuck. If the identity message names a bundle mismatch, re-sign FlagLift so its application-identifier matches com.flaglift.app.")
             Text("3. Some other Liquid Glass keys are ignored on newer builds. The two main keys on this tab are the ones M7C10/Samae mark most reliable on iOS 27. Expect apps to fall back to older/blur or plain black/white surfaces, not a pixel-perfect iOS 18 theme.")
             Text("4. Toggle the main switch off and Apply to write explicit false values back. The pre-write copy of .GlobalPreferences.plist stays in Documents/FlagLiftBackups.")

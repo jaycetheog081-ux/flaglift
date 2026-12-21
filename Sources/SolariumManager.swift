@@ -26,12 +26,35 @@ enum SolariumError: LocalizedError {
     }
 }
 
-/// Writes the iOS 27 Liquid Glass switches into the mobile user's real
-/// .GlobalPreferences.plist using hotd0g's sandbox extension for
-/// /private/var/mobile/Library (the route Samae/WQ Files use on iOS 27).
+/// Writes the iOS 27 Liquid Glass switches into the real .GlobalPreferences.plist
+/// copies. Nugget/lara/WorkPlot show the system domain used on iOS 27 is
+/// /var/Managed Preferences/mobile/.GlobalPreferences.plist; the mobile Library
+/// Preferences copy is written as well. Both need sandbox grants outside the
+/// normal app container, obtained through hotd0g.
 final class SolariumManager: ObservableObject {
-    static let preferencesPath = "/private/var/mobile/Library/Preferences/.GlobalPreferences.plist"
-    static let grantPath = "/private/var/mobile/Library"
+    struct Target: Identifiable, Hashable {
+        let id: String
+        let label: String
+        let grantRoot: String
+        let path: String
+    }
+
+    static let targets: [Target] = [
+        Target(
+            id: "managed",
+            label: "Managed Preferences",
+            grantRoot: "/private/var/Managed Preferences/mobile",
+            path: "/private/var/Managed Preferences/mobile/.GlobalPreferences.plist"
+        ),
+        Target(
+            id: "mobile-library",
+            label: "mobile Library Preferences",
+            grantRoot: "/private/var/mobile/Library",
+            path: "/private/var/mobile/Library/Preferences/.GlobalPreferences.plist"
+        )
+    ]
+
+    static let preferencesPath = "/private/var/Managed Preferences/mobile/.GlobalPreferences.plist"
 
     struct ToggleSpec: Identifiable, Hashable {
         let id: String
@@ -55,7 +78,7 @@ final class SolariumManager: ObservableObject {
         ToggleSpec(
             id: "SolariumForceFallback",
             title: "Solarium Force Fallback",
-            detail: "Forces the pre-Liquid Glass rendering path. Paired with DisableSolarium; the two most reliable switches on iOS 27.",
+            detail: "Forces the pre-Liquid Glass rendering path. Paired with DisableSolarium; the two most reliable switches.",
             primary: true
         ),
         ToggleSpec(
@@ -101,10 +124,13 @@ final class SolariumManager: ObservableObject {
     @Published private(set) var pending: [String: Bool] = [:]
     @Published private(set) var loadedValues: [String: Bool] = [:]
     @Published private(set) var lastBackupName: String?
+    @Published private(set) var targetStatusLines: [String] = []
+    @Published private(set) var readableTargets: Set<String> = []
     @Published var statusText = "Not connected to mobile preferences."
     @Published var errorText: String?
 
-    private var grantHandle: Int64 = -1
+    private var grantHandles: [String: Int64] = [:]
+    private let lock = NSLock()
 
     // MARK: - hotd0g state
 
@@ -146,21 +172,23 @@ final class SolariumManager: ObservableObject {
         return ok
     }
 
-    private func ensureGrant() throws {
-        if grantHandle >= 0 { return }
-        let handle = wq_hotdog_token(Self.grantPath)
+    private func ensureGrant(for root: String) throws {
+        lock.lock()
+        let existing = grantHandles[root] ?? -1
+        lock.unlock()
+        if existing >= 0 { return }
+
+        let handle = wq_hotdog_token(root)
         if handle < 0 {
             let status = wq_hotdog_status()
             let identity = wq_hotdog_identity_problem()
-            DispatchQueue.main.async { [weak self] in
-                self?.hasAccess = false
-                self?.refreshHotd0gState()
-                self?.statusText = "hotd0g grant failed."
-            }
+            LogCenter.shared.append("[FlagLift] hotd0g grant failed for \(root): code \(handle), \(status)")
             throw SolariumError.hotd0gUnavailable(code: handle, status: status, identity: identity)
         }
-        grantHandle = handle
-        LogCenter.shared.append("[FlagLift] hotd0g granted \(Self.grantPath) (handle \(handle))")
+        lock.lock()
+        grantHandles[root] = handle
+        lock.unlock()
+        LogCenter.shared.append("[FlagLift] hotd0g granted \(root) (handle \(handle))")
     }
 
     private static func boolFrom(_ value: Any?) -> Bool? {
@@ -174,8 +202,8 @@ final class SolariumManager: ObservableObject {
         return nil
     }
 
-    private func readPreferencesDict() throws -> (dict: [String: Any], data: Data?) {
-        let url = URL(fileURLWithPath: Self.preferencesPath)
+    private func readPreferencesDict(at path: String) throws -> (dict: [String: Any], data: Data?) {
+        let url = URL(fileURLWithPath: path)
         let data: Data?
         do {
             data = try Data(contentsOf: url)
@@ -183,7 +211,7 @@ final class SolariumManager: ObservableObject {
             if error.domain == NSCocoaErrorDomain && error.code == NSFileReadNoSuchFileError {
                 return ([:], nil)
             }
-            throw SolariumError.preferencesUnreadable(error.localizedDescription)
+            throw SolariumError.preferencesUnreadable("\(path): \(error.localizedDescription)")
         }
 
         guard let data else { return ([:], nil) }
@@ -192,13 +220,24 @@ final class SolariumManager: ObservableObject {
         do {
             let object = try PropertyListSerialization.propertyList(from: data, options: [], format: nil)
             guard let dict = object as? [String: Any] else {
-                throw SolariumError.preferencesUnreadable(".GlobalPreferences.plist root is not a dictionary")
+                throw SolariumError.preferencesUnreadable("\(path): root is not a dictionary")
             }
             return (dict, data)
         } catch let error as SolariumError {
             throw error
         } catch {
-            throw SolariumError.preferencesUnreadable(error.localizedDescription)
+            throw SolariumError.preferencesUnreadable("\(path): \(error.localizedDescription)")
+        }
+    }
+
+    private func writePreferencesData(_ data: Data, to path: String) throws {
+        let url = URL(fileURLWithPath: path)
+        do {
+            try data.write(to: url, options: [.atomic])
+        } catch {
+            // Atomic rename can be refused in a granted directory; direct write
+            // still preserves the inode/ownership and works with the extension.
+            try data.write(to: url, options: [])
         }
     }
 
@@ -208,38 +247,78 @@ final class SolariumManager: ObservableObject {
         guard !isReading, !isWriting else { return }
         isReading = true
         errorText = nil
-        statusText = "Reading \(Self.preferencesPath)…"
+        statusText = "Reading .GlobalPreferences.plist from both domains…"
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self else { return }
-            do {
-                try self.ensureGrant()
-                let (dict, data) = try self.readPreferencesDict()
 
-                var diskValues: [String: Bool] = [:]
-                for spec in Self.toggles {
-                    diskValues[spec.id] = Self.boolFrom(dict[spec.id]) ?? false
-                }
+            struct ReadResult {
+                let target: Target
+                let dict: [String: Any]
+                let data: Data?
+                let line: String
+                let ok: Bool
+            }
 
-                DispatchQueue.main.async {
-                    self.isReading = false
-                    self.hasAccess = true
-                    self.preferencesExists = data != nil
-                    self.loadedValues = diskValues
-                    self.pending = diskValues
-                    self.refreshHotd0gState()
-                    self.statusText = data == nil
-                        ? ".GlobalPreferences.plist does not exist yet; toggles start off."
-                        : "Read .GlobalPreferences.plist — \(self.loadedValues.filter { $0.value }.count) of \(Self.toggles.count) known keys true."
-                    LogCenter.shared.append("[FlagLift] read .GlobalPreferences.plist (\(data?.count ?? 0) bytes)")
+            var results: [ReadResult] = []
+            for target in Self.targets {
+                do {
+                    try self.ensureGrant(for: target.grantRoot)
+                    let (dict, data) = try self.readPreferencesDict(at: target.path)
+                    let count = Self.toggles.filter { Self.boolFrom(dict[$0.id]) == true }.count
+                    let fileName = URL(fileURLWithPath: target.path).lastPathComponent
+                    let line = data == nil
+                        ? "\(target.label): \(fileName) does not exist yet"
+                        : "\(target.label): read \(fileName) (\(data?.count ?? 0) bytes, \(count) known keys true)"
+                    results.append(ReadResult(target: target, dict: dict, data: data, line: line, ok: true))
+                } catch {
+                    results.append(ReadResult(
+                        target: target,
+                        dict: [:],
+                        data: nil,
+                        line: "\(target.label): FAILED — \(error.localizedDescription)",
+                        ok: false
+                    ))
                 }
-            } catch {
-                DispatchQueue.main.async {
-                    self.isReading = false
-                    self.errorText = error.localizedDescription
-                    self.statusText = "Reading preferences failed."
-                    self.refreshHotd0gState()
-                    LogCenter.shared.append("[FlagLift] read preferences failed: \(error.localizedDescription)")
+            }
+
+            // Managed Preferences is the domain Nugget/lara write; prefer it
+            // for displayed values, fall back to mobile Library if needed.
+            let authoritative = results.first { $0.target.id == "managed" && $0.ok }
+                ?? results.first { $0.ok }
+            let dict = authoritative?.dict ?? [:]
+            var diskValues: [String: Bool] = [:]
+            for spec in Self.toggles {
+                diskValues[spec.id] = Self.boolFrom(dict[spec.id]) ?? false
+            }
+
+            let lines = results.map(\.line)
+            let readable = Set(results.filter { $0.ok }.map { $0.target.id })
+            let managedOK = results.first { $0.target.id == "managed" }?.ok ?? false
+
+            DispatchQueue.main.async {
+                self.isReading = false
+                self.hasAccess = !readable.isEmpty
+                self.readableTargets = readable
+                self.preferencesExists = results.contains { $0.data != nil }
+                self.loadedValues = diskValues
+                self.pending = diskValues
+                self.targetStatusLines = lines
+                self.refreshHotd0gState()
+
+                if let authoritative {
+                    self.statusText = "Read \(authoritative.target.label) — \(diskValues.values.filter { $0 }.count) of \(Self.toggles.count) known keys true."
+                    self.errorText = nil
+                } else {
+                    self.statusText = "Reading preferences failed for both domains."
+                    self.errorText = lines.joined(separator: "\n")
+                }
+                if managedOK == false && !readable.isEmpty {
+                    let managedLine = lines.first { $0.hasPrefix("Managed Preferences:") } ?? "Managed Preferences unavailable"
+                    self.errorText = "Managed Preferences is not reachable, so the system-wide Solarium switches may not take effect. \(managedLine)"
+                }
+                for line in lines {
+                    LogCenter.shared.append("[FlagLift] \(line)")
                 }
             }
         }
@@ -270,116 +349,140 @@ final class SolariumManager: ObservableObject {
         let wanted = pending
         isWriting = true
         errorText = nil
-        statusText = "Writing .GlobalPreferences.plist…"
+        statusText = "Writing .GlobalPreferences.plist to both domains…"
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self else { return }
-            do {
-                try self.ensureGrant()
-                let (original, originalData) = try self.readPreferencesDict()
 
-                // Snapshot the original file before any mutation.
-                if let originalData {
-                    let saved = try? BackupStore.shared.save(
-                        data: originalData,
-                        filename: "GlobalPreferences.plist",
-                        label: "pre-write"
-                    )
-                    DispatchQueue.main.async { self.lastBackupName = saved?.lastPathComponent }
-                }
+            struct WriteResult {
+                let target: Target
+                let ok: Bool
+                let changed: Int
+                let dict: [String: Any]
+                let data: Data?
+                let line: String
+            }
 
-                var updated = original
-                var changedKeys: [String: Bool] = [:]
+            var results: [WriteResult] = []
+            var lastBackup: String?
 
-                for spec in Self.toggles {
-                    let wasOn = Self.boolFrom(original[spec.id]) ?? false
-                    let wantOn = wanted[spec.id] ?? false
-                    if wantOn != wasOn {
-                        updated[spec.id] = wantOn
-                        changedKeys[spec.id] = wantOn
-                    }
-                }
-
-                if changedKeys.isEmpty {
-                    DispatchQueue.main.async {
-                        self.isWriting = false
-                        self.statusText = "No preference changes to write."
-                    }
-                    return
-                }
-
-                let data: Data
+            for target in Self.targets {
                 do {
-                    data = try PropertyListSerialization.data(
-                        fromPropertyList: updated,
-                        format: .binary,
-                        options: 0
-                    )
-                } catch {
-                    throw SolariumError.preferencesUnwritable("serialize: \(error.localizedDescription)")
-                }
+                    try self.ensureGrant(for: target.grantRoot)
+                    let (original, originalData) = try self.readPreferencesDict(at: target.path)
 
-                let url = URL(fileURLWithPath: Self.preferencesPath)
-                var verified = false
-                var lastError: String?
+                    if let originalData {
+                        let saved = try? BackupStore.shared.save(
+                            data: originalData,
+                            filename: target.id == "managed" ? "ManagedGlobalPreferences.plist" : "MobileGlobalPreferences.plist",
+                            label: "pre-write"
+                        )
+                        if let saved { lastBackup = saved.lastPathComponent }
+                    }
 
-                for attempt in 1...3 {
+                    var updated = original
+                    var changedKeys: [String: Bool] = [:]
+                    for spec in Self.toggles {
+                        let wasOn = Self.boolFrom(original[spec.id]) ?? false
+                        let wantOn = wanted[spec.id] ?? false
+                        if wantOn != wasOn {
+                            updated[spec.id] = wantOn
+                            changedKeys[spec.id] = wantOn
+                        }
+                    }
+
+                    if changedKeys.isEmpty {
+                        results.append(WriteResult(
+                            target: target, ok: true, changed: 0, dict: original, data: originalData,
+                            line: "\(target.label): already up to date"
+                        ))
+                        continue
+                    }
+
+                    let data: Data
                     do {
-                        try data.write(to: url, options: [.atomic])
-                        Thread.sleep(forTimeInterval: 0.45)
-                        let (check, _) = try self.readPreferencesDict()
-                        let ok = changedKeys.allSatisfy { pair in
-                            (Self.boolFrom(check[pair.key]) ?? false) == pair.value
-                        }
-                        if ok {
-                            verified = true
-                            LogCenter.shared.append("[FlagLift] .GlobalPreferences write verified (attempt \(attempt))")
-                            break
-                        }
-                        lastError = "cfprefsd or another writer replaced the file before verification"
-                    } catch let error as SolariumError {
-                        lastError = error.localizedDescription
+                        data = try PropertyListSerialization.data(fromPropertyList: updated, format: .binary, options: 0)
                     } catch {
-                        lastError = error.localizedDescription
+                        throw SolariumError.preferencesUnwritable("serialize: \(error.localizedDescription)")
                     }
-                    if attempt < 3 {
-                        Thread.sleep(forTimeInterval: 0.5)
+
+                    var verified = false
+                    var lastError: String?
+                    for attempt in 1...4 {
+                        do {
+                            try self.writePreferencesData(data, to: target.path)
+                            Thread.sleep(forTimeInterval: 0.4)
+                            let (check, _) = try self.readPreferencesDict(at: target.path)
+                            let ok = changedKeys.allSatisfy { pair in
+                                (Self.boolFrom(check[pair.key]) ?? false) == pair.value
+                            }
+                            if ok {
+                                verified = true
+                                LogCenter.shared.append("[FlagLift] \(target.label) write verified (attempt \(attempt))")
+                                break
+                            }
+                            lastError = "file read back without the written values (cfprefsd may have replaced it)"
+                        } catch {
+                            lastError = error.localizedDescription
+                        }
+                        if attempt < 4 { Thread.sleep(forTimeInterval: 0.4) }
                     }
-                }
 
-                guard verified else {
-                    throw SolariumError.verificationFailed(lastError ?? "keys did not read back with the written values")
-                }
-
-                let (final, finalData) = try self.readPreferencesDict()
-                var diskValues: [String: Bool] = [:]
-                for spec in Self.toggles {
-                    diskValues[spec.id] = Self.boolFrom(final[spec.id]) ?? false
-                }
-
-                DispatchQueue.main.async {
-                    self.isWriting = false
-                    self.hasAccess = true
-                    self.preferencesExists = finalData != nil
-                    self.loadedValues = diskValues
-                    self.pending = diskValues
-                    self.errorText = nil
-                    self.refreshHotd0gState()
-                    let turnedOn = changedKeys.values.contains(true)
-                    if turnedOn {
-                        self.statusText = "Saved and verified \(changedKeys.count) preference change(s) on disk. Force-restart the iPhone now to apply (do not just respring). If it reverts, apply again and force-restart immediately."
+                    if verified {
+                        let (final, finalData) = try self.readPreferencesDict(at: target.path)
+                        results.append(WriteResult(
+                            target: target, ok: true, changed: changedKeys.count, dict: final, data: finalData,
+                            line: "\(target.label): wrote and verified \(changedKeys.count) key change(s)"
+                        ))
                     } else {
-                        self.statusText = "Saved and verified \(changedKeys.count) preference change(s) on disk. Force-restart the iPhone now (do not just respring) so cfprefsd does not flush the old values back."
+                        results.append(WriteResult(
+                            target: target, ok: false, changed: 0, dict: original, data: originalData,
+                            line: "\(target.label): WRITE NOT VERIFIED — \(lastError ?? "unknown error")"
+                        ))
                     }
-                    LogCenter.shared.append("[FlagLift] applied .GlobalPreferences keys: \(changedKeys)")
+                } catch {
+                    results.append(WriteResult(
+                        target: target, ok: false, changed: 0, dict: [:], data: nil,
+                        line: "\(target.label): FAILED — \(error.localizedDescription)"
+                    ))
                 }
-            } catch {
-                DispatchQueue.main.async {
-                    self.isWriting = false
-                    self.errorText = error.localizedDescription
-                    self.statusText = "Applying preferences failed."
-                    self.refreshHotd0gState()
-                    LogCenter.shared.append("[FlagLift] apply preferences failed: \(error.localizedDescription)")
+            }
+
+            let authoritative = results.first { $0.target.id == "managed" && $0.ok }
+                ?? results.first { $0.ok }
+            let dict = authoritative?.dict ?? [:]
+            var diskValues: [String: Bool] = [:]
+            for spec in Self.toggles {
+                diskValues[spec.id] = Self.boolFrom(dict[spec.id]) ?? false
+            }
+
+            let lines = results.map(\.line)
+            let readable = Set(results.filter { $0.ok }.map { $0.target.id })
+            let managedResult = results.first { $0.target.id == "managed" }
+            let anyOK = results.contains { $0.ok && $0.changed > 0 }
+
+            DispatchQueue.main.async {
+                self.isWriting = false
+                self.hasAccess = !readable.isEmpty
+                self.readableTargets = readable
+                self.lastBackupName = lastBackup
+                self.loadedValues = diskValues
+                self.pending = diskValues
+                self.targetStatusLines = lines
+                self.refreshHotd0gState()
+
+                if managedResult?.ok == true && anyOK {
+                    self.errorText = nil
+                    self.statusText = "Saved and verified \(lines.filter { $0.contains("wrote") }.joined(separator: "; ")). Force-restart the iPhone now: Volume Up, Volume Down, hold Side button until the Apple logo. Do not just respring."
+                } else if anyOK {
+                    self.statusText = "Wrote at least one domain, but Managed Preferences did not verify."
+                    self.errorText = "Managed Preferences is the domain iOS reads for Solarium. Without it, the visual change may not apply.\n" + lines.joined(separator: "\n")
+                } else {
+                    self.statusText = "Applying preferences did not verify."
+                    self.errorText = lines.joined(separator: "\n")
+                }
+                for line in lines {
+                    LogCenter.shared.append("[FlagLift] \(line)")
                 }
             }
         }

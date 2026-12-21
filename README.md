@@ -8,7 +8,7 @@ iOS app that uses **AirLift** (the AirTraffic/ATAirlock Books-sync sandbox escap
 - Browse flags by domain, toggle `Bool` and `{"Enabled": <bool>}` entries, edit raw XML, add new flags.
 - Write back through `al_exploit_write_dir`, read the plist back, and compare bytes. Mismatch triggers rollback to the previous remote contents; if the read channel itself is unavailable, the write is reported as submitted without read-back verification.
 - Local backups under `Documents/FlagLiftBackups/` (visible in Files), a canary test for the target directory, and AirTraffic respring.
-- **Solarium tab (v1.2.0):** writes the iOS 27 Liquid Glass switches (`com.apple.SwiftUI.DisableSolarium` and `SolariumForceFallback`) into `/private/var/mobile/Library/Preferences/.GlobalPreferences.plist` using hotd0g's `/private/var/mobile/Library` grant, with disk read-back, pre-write backup, and force-restart guidance.
+- **Solarium tab (v1.3.0):** writes the iOS 27 Liquid Glass switches (`com.apple.SwiftUI.DisableSolarium` and `SolariumForceFallback`) into **both** `/var/Managed Preferences/mobile/.GlobalPreferences.plist` (primary, the domain Nugget/lara/WorkPlot use) and `/private/var/mobile/Library/Preferences/.GlobalPreferences.plist`, using hotd0g grants, with per-domain disk read-back, pre-write backups, and force-restart guidance.
 
 ## Target / requirements
 
@@ -55,12 +55,13 @@ Feature Flags are not the working path for Liquid Glass on iOS 27: the Solarium 
 Use the **Solarium tab** instead:
 
 1. Open Files once and create/pick a folder under **On My iPhone** (or initialize iCloud Drive). In the Solarium tab tap **Carrier folder…** and pick it. hotd0g uses it only as a bookmark carrier.
-2. Tap **Read preferences**. FlagLift gets a hotd0g sandbox extension for `/private/var/mobile/Library` and reads the real mobile `.GlobalPreferences.plist`.
+2. Tap **Read preferences**. FlagLift requests hotd0g grants for `/private/var/Managed Preferences/mobile` and `/private/var/mobile/Library`, and reads `.GlobalPreferences.plist` from both domains. The per-domain lines under hotd0g access show what succeeded; **Managed Preferences: read ...** is the one that matters.
 3. Turn on **Disable Liquid Glass (Solarium)** (sets `com.apple.SwiftUI.DisableSolarium = true` and `SolariumForceFallback = true`). Optional keys are below it.
-4. Tap **Apply to .GlobalPreferences.plist**. FlagLift snapshots the file to `Documents/FlagLiftBackups/`, writes it, and reads it back up to 3 times to beat `cfprefsd`.
-5. **Force-restart** the iPhone: Volume Up, Volume Down, hold Side button until the Apple logo. Do not just respring. If the toggles come back off, apply again and force-restart immediately (cfprefsd may flush cached values back over the file).
+4. Tap **Apply to .GlobalPreferences.plist**. FlagLift snapshots both existing files to `Documents/FlagLiftBackups/`, writes binary plists to both domains, and reads each back up to 4 times to beat `cfprefsd`. Apply is only reported as saved when **Managed Preferences** verified.
+5. **Force-restart** the iPhone: Volume Up, Volume Down, hold Side button until the Apple logo. Do not just respring.
+6. After boot, open FlagLift → Solarium → **Read preferences** and confirm the two primary keys still read true. If they were flushed, Apply again and force-restart immediately. If **Read preferences** works but the UI is unchanged, the keys persisted and that build is not honouring them — check for an iOS update that re-enables the old UI path.
 
-The FeatureFlags page ("Flags" tab) still works for other flags, but on iOS 27 the SwiftUI global-preferences pair above is the route used by M7C10/Samae. Expect older/blur or plain black/white fallback surfaces in some system UI, not a complete iOS 18 theme.
+v1.2.0 wrote only `/private/var/mobile/Library/Preferences/.GlobalPreferences.plist`, which is why it reported success and verified its own file but had no visible effect: Nugget, lara and WorkPlot write the system-wide switch to `/var/Managed Preferences/mobile/.GlobalPreferences.plist`. v1.3.0 fixes that. The FeatureFlags page ("Flags" tab) still works for other flags; expect older/blur or plain black/white fallback surfaces in some system UI, not a pixel-perfect iOS 18 theme.
 
 Tap **Canary test** to have AirLift create and recover a random file inside `/private/var/preferences/FeatureFlags`; this is the quickest way to verify that the current build and tunnel allow writes there.
 
@@ -150,4 +151,4 @@ GPL-3.0-or-later. See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PART
 - **On-device pairing host pattern** — SideInstaller / AirCard-iOS pairing implementation (`ALPairReadyCb`, `ALPairPinCb`, Bonjour `NetService` advertising).
 - **GrappaHelper.{h,m}** — Mak5er/AirCard-iOS (MIT).
 - **hotd0g / WQHotdog implementation** — Simon Münch (`lostfnm/hotd0g`) and kolbicz/WQFiles (`WQFiles`), GPL-3.0-or-later, vendored here as `Sources/WQHotdog.{h,m}`, `WQAccessSafety.h`, `WQLocalization.{h,m}`.
-- **Liquid Glass keys** — M7C10/Samae (`com.apple.SwiftUI.DisableSolarium`, `SolariumForceFallback`) and Nugget/EnsWilde feature-flag history.
+- **Liquid Glass keys** — Nugget, lara (`rooootdev/lara`), WorkPlot (`gievano/WorkPlot`), M7C10/Samae (`com.apple.SwiftUI.DisableSolarium`, `SolariumForceFallback` in `.GlobalPreferences.plist`) and Nugget/EnsWilde feature-flag history.
