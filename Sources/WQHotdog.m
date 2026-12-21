@@ -308,7 +308,7 @@ static NSString *const kContainersRoot = @"/private/var/mobile/Containers";
 static NSString *const kMediaRoot = @"/private/var/mobile/Media";
 static NSString *const kLibraryRoot = @"/private/var/mobile/Library";
 static NSString *const kMobileRoot = @"/private/var/mobile";
-// FlagLift extension: Nugget/lara/WorkPlot's system-wide Liquid Glass switches
+// HotSlop extension: Nugget/lara/WorkPlot's system-wide Liquid Glass switches
 // live in /var/Managed Preferences/mobile/.GlobalPreferences.plist (and general
 // FeatureFlags in /var/preferences/FeatureFlags), both outside /var/mobile.
 static NSString *const kManagedRoot = @"/private/var/Managed Preferences/mobile";
@@ -364,7 +364,7 @@ static __attribute__((unused)) NSString *wq_hd_photos_item(NSString *canonical)
     if ([canonical isEqualToString:kContainersRoot]) return @"../../../..";
     if ([canonical hasPrefix:[kContainersRoot stringByAppendingString:@"/"]])
         return [@"../../../../" stringByAppendingString:[canonical substringFromIndex:kContainersRoot.length + 1]];
-    // FlagLift: climb one level above /private/var/mobile into /private/var,
+    // HotSlop: climb one level above /private/var/mobile into /private/var,
     // then descend into Managed Preferences or the preferences tree.
     if (wq_hd_under(canonical, kManagedRoot) || wq_hd_under(canonical, kFeatureFlagsRoot)) {
         return [@"../../../../../.." stringByAppendingString:[canonical substringFromIndex:@"/private/var".length]];

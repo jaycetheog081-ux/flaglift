@@ -1,7 +1,7 @@
 import Foundation
 import Combine
 
-/// Global sink for Rust/idevice log lines and app-level notices.
+/// Global sink for hotd0g/worse_query log lines and app-level notices.
 /// C callbacks arrive on arbitrary threads; all mutations are bounced to main.
 final class LogCenter: ObservableObject {
     static let shared = LogCenter()
@@ -37,8 +37,8 @@ final class LogCenter: ObservableObject {
 }
 
 /// C entry point used by WQSupport.m to forward hotd0g logs into the Log tab.
-@_cdecl("flaglift_log")
-public func flaglift_log(_ message: UnsafePointer<CChar>?) {
+@_cdecl("hotslop_log")
+public func hotslop_log(_ message: UnsafePointer<CChar>?) {
     guard let message else { return }
     LogCenter.shared.append(String(cString: message))
 }

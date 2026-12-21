@@ -1,9 +1,9 @@
-// Bridges WQ Files' wq_log into FlagLift's Log tab.
+// Bridges WQ Files' wq_log into HotSlop's Log tab.
 #import "WQAccess.h"
 #import "WQLocalization.h"
 #import <Foundation/Foundation.h>
 
-extern void flaglift_log(const char *message);
+extern void hotslop_log(const char *message);
 
 void wq_log(NSString *format, ...)
 {
@@ -12,7 +12,7 @@ void wq_log(NSString *format, ...)
     NSString *line = [[NSString alloc] initWithFormat:format arguments:args];
     va_end(args);
     NSLog(@"[hotd0g] %@", line);
-    if (flaglift_log) {
-        flaglift_log(line.UTF8String);
+    if (hotslop_log) {
+        hotslop_log(line.UTF8String);
     }
 }

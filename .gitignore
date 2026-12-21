@@ -1,6 +1,10 @@
 build/
 DerivedData/
+HotSlop.xcodeproj/
 FlagLift.xcodeproj/
 .DS_Store
 *.ipa
 vendor/
+.research*/
+.ci_logs/
+.last_run_id

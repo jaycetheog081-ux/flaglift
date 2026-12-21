@@ -376,7 +376,7 @@ final class SolariumManager: ObservableObject {
         if ok {
             errorText = nil
             statusText = "Carrier folder saved: \(url.lastPathComponent). Tap Read preferences."
-            LogCenter.shared.append("[FlagLift] hotd0g carrier saved: \(url.path)")
+            LogCenter.shared.append("[HotSlop] hotd0g carrier saved: \(url.path)")
         } else {
             errorText = "hotd0g rejected that carrier folder. Choose a folder under On My iPhone in the Files app (or initialize iCloud Drive) and try again. \(wq_hotdog_status())"
         }
@@ -396,7 +396,7 @@ final class SolariumManager: ObservableObject {
             lock.lock()
             grantHandles[root] = wqHandle
             lock.unlock()
-            LogCenter.shared.append("[FlagLift] worse_query granted \(root) (handle \(wqHandle))")
+            LogCenter.shared.append("[HotSlop] worse_query granted \(root) (handle \(wqHandle))")
             return
         }
         let wqDetail = fl_worse_query_status()
@@ -407,13 +407,13 @@ final class SolariumManager: ObservableObject {
             lock.lock()
             grantHandles[root] = hdHandle
             lock.unlock()
-            LogCenter.shared.append("[FlagLift] hotd0g granted \(root) (handle \(hdHandle))")
+            LogCenter.shared.append("[HotSlop] hotd0g granted \(root) (handle \(hdHandle))")
             return
         }
         let hdStatus = wq_hotdog_status()
         let identity = wq_hotdog_identity_problem()
         let detail = "worse_query: \(wqDetail)\nhotd0g (code \(hdHandle)): \(hdStatus)"
-        LogCenter.shared.append("[FlagLift] grant failed for \(root): \(detail.replacingOccurrences(of: "\n", with: " | "))")
+        LogCenter.shared.append("[HotSlop] grant failed for \(root): \(detail.replacingOccurrences(of: "\n", with: " | "))")
         throw SolariumError.hotd0gUnavailable(code: hdHandle, status: detail, identity: identity)
     }
 
@@ -581,7 +581,7 @@ final class SolariumManager: ObservableObject {
                     self.errorText = lines.joined(separator: "\n")
                 }
                 for line in lines {
-                    LogCenter.shared.append("[FlagLift] \(line)")
+                    LogCenter.shared.append("[HotSlop] \(line)")
                 }
             }
         }
@@ -654,7 +654,7 @@ final class SolariumManager: ObservableObject {
             if matches {
                 stableRounds += 1
                 if stableRounds >= 2 {
-                    LogCenter.shared.append("[FlagLift] \(target.label) write verified + cfprefsd synced (round \(round))")
+                    LogCenter.shared.append("[HotSlop] \(target.label) write verified + cfprefsd synced (round \(round))")
                     return true
                 }
             } else {
@@ -829,7 +829,7 @@ final class SolariumManager: ObservableObject {
                     self.errorText = lines.joined(separator: "\n")
                 }
                 for line in lines {
-                    LogCenter.shared.append("[FlagLift] \(line)")
+                    LogCenter.shared.append("[HotSlop] \(line)")
                 }
             }
         }

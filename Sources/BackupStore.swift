@@ -9,7 +9,7 @@ struct BackupItem: Identifiable, Hashable {
     var id: String { url.path }
 }
 
-/// Stores copies of remote FeatureFlags plists under Documents/FlagLiftBackups.
+/// Stores pre-write copies of system preference plists under Documents/HotSlopBackups.
 final class BackupStore {
     static let shared = BackupStore()
 
@@ -17,7 +17,7 @@ final class BackupStore {
 
     private init() {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        directory = docs.appendingPathComponent("FlagLiftBackups", isDirectory: true)
+        directory = docs.appendingPathComponent("HotSlopBackups", isDirectory: true)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }
 

@@ -1,6 +1,6 @@
-name: FlagLift
+name: HotSlop
 options:
-  bundleIdPrefix: com.flaglift
+  bundleIdPrefix: com.hotslop
   deploymentTarget:
     iOS: "18.0"
   createIntermediateGroups: true
@@ -8,8 +8,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "1.3.1"
-    CURRENT_PROJECT_VERSION: "7"
+    MARKETING_VERSION: "2.0.0"
+    CURRENT_PROJECT_VERSION: "8"
     TARGETED_DEVICE_FAMILY: "1"
     SUPPORTED_PLATFORMS: iphoneos
     ARCHS: arm64
@@ -21,7 +21,7 @@ settings:
     CLANG_ENABLE_MODULES: YES
 
 targets:
-  FlagLift:
+  HotSlop:
     type: application
     platform: iOS
     sources:
@@ -30,41 +30,22 @@ targets:
           - "Info.plist"
     settings:
       base:
-        PRODUCT_NAME: FlagLift
-        PRODUCT_BUNDLE_IDENTIFIER: com.flaglift.app
+        PRODUCT_NAME: HotSlop
+        PRODUCT_BUNDLE_IDENTIFIER: com.hotslop.app
         INFOPLIST_FILE: Sources/Info.plist
         GENERATE_INFOPLIST_FILE: NO
-        SWIFT_OBJC_BRIDGING_HEADER: Sources/FlagLift-Bridging-Header.h
+        SWIFT_OBJC_BRIDGING_HEADER: Sources/HotSlop-Bridging-Header.h
         SWIFT_STRICT_CONCURRENCY: minimal
         HEADER_SEARCH_PATHS:
           - "$(inherited)"
           - "$(SRCROOT)/Sources"
-          - "$(SRCROOT)/vendor/AirliftFFI/ios-arm64/Headers"
-        LIBRARY_SEARCH_PATHS:
-          - "$(inherited)"
-          - "$(SRCROOT)/vendor/AirliftFFI/ios-arm64"
         OTHER_LDFLAGS:
           - "$(inherited)"
-          - "-lairlift_ffi"
-          - "-lc++"
-          - "-lz"
-          - "-liconv"
-          - "-lresolv"
-          - "-Wl,-export_dynamic"
-          - "-Wl,-u,_ALGetGrappaToken"
           - "-framework"
           - "Security"
-          - "-framework"
-          - "CoreFoundation"
-          - "-framework"
-          - "Network"
-          - "-framework"
-          - "AVFoundation"
-          - "-framework"
-          - "SystemConfiguration"
 
 schemes:
-  FlagLift:
+  HotSlop:
     build:
       targets:
-        FlagLift: all
+        HotSlop: all

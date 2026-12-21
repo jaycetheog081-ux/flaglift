@@ -15,7 +15,7 @@ struct SolariumView: View {
                 applySection
                 notesSection
             }
-            .navigationTitle("Solarium")
+            .navigationTitle("HotSlop")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -126,7 +126,7 @@ struct SolariumView: View {
             }
 
             if !solarium.hasAccess && !solarium.isReading {
-                Text("This tab does not use AirLift. It tries worse_query first when the app has an App Group entitlement (normal in LiveContainer/AltStore/SideStore), then falls back to hotd0g with a FileProvider carrier. Grants cover /private/var/mobile/Library and, when reachable, /private/var/Managed Preferences/mobile, letting it write .GlobalPreferences.plist and com.apple.springboard.plist in both locations.")
+                Text("It tries worse_query first when the app has an App Group entitlement (normal in LiveContainer/AltStore/SideStore), then falls back to hotd0g with a FileProvider carrier. Grants cover /private/var/mobile/Library and, when reachable, /private/var/Managed Preferences/mobile, letting it write .GlobalPreferences.plist and com.apple.springboard.plist in both locations.")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
@@ -150,7 +150,7 @@ struct SolariumView: View {
         } header: {
             Text("Liquid Glass")
         } footer: {
-            Text("Remastered 1.3.1 keeps v1.2.0's working mobile Library .GlobalPreferences.plist path, also writes Managed Preferences, and now writes the SB* border keys to com.apple.springboard.plist as well — the native domain of SBHomeScreenDefaults. Every write flushes cfprefsd and is re-asserted across multiple rounds so the values survive until respring. Respring SpringBoard after Apply.")
+            Text("HotSlop 2.0.0 is a hotd0g-only app (Airlift, pairing and VPN code removed). It keeps the original working mobile Library .GlobalPreferences.plist path, also writes Managed Preferences, and writes the SB* border keys to com.apple.springboard.plist as well — the native domain of SBHomeScreenDefaults. Every write flushes cfprefsd and is re-asserted across multiple rounds so the values survive until respring. Respring SpringBoard after Apply.")
         }
     }
 
@@ -217,10 +217,7 @@ struct SolariumView: View {
                 Label("Apply to .GlobalPreferences + SpringBoard", systemImage: "square.and.arrow.down.on.square")
             }
             .buttonStyle(.borderedProminent)
-            .disabled(
-                !solarium.hasAccess || solarium.isReading || solarium.isWriting ||
-                !solarium.hasPendingChanges()
-            )
+            .disabled(solarium.hasAccess == false || solarium.isReading || solarium.isWriting)
 
             if let errorText = solarium.errorText, !errorText.isEmpty {
                 HStack(alignment: .top, spacing: 8) {
@@ -253,7 +250,7 @@ struct SolariumView: View {
         } header: {
             Text("Apply")
         } footer: {
-            Text("After a successful Apply, respring SpringBoard — on the v1.2.0 path the Solarium switches take effect after a respring. If the UI does not refresh, force-restart: Volume Up, Volume Down, hold Side button until the Apple logo. Then open Solarium → Read preferences to confirm the keys persisted. The status lines list all four copies: Managed Preferences and mobile Library for both .GlobalPreferences and com.apple.springboard. If one copy reports FAILED or NOT VERIFIED, the others may still have applied.")
+            Text("After a successful Apply, respring SpringBoard — the switches take effect after a respring. If the UI does not refresh, force-restart: Volume Up, Volume Down, hold Side button until the Apple logo. Then open HotSlop → Read preferences to confirm the keys persisted. The status lines list all four copies: Managed Preferences and mobile Library for both .GlobalPreferences and com.apple.springboard. If one copy reports FAILED or NOT VERIFIED, the others may still have applied. Apply is always enabled while access is active, so you can re-run it to sync missing keys.")
         }
     }
 
@@ -261,10 +258,10 @@ struct SolariumView: View {
         Section("Setup / troubleshooting") {
             Text("1. LiveContainer / App Group builds: worse_query needs only the App Group entitlement from your signing profile — no carrier folder. The app shows worse_query App Group above when present. The Photos traversal through hotd0g is the fallback and needs a carrier (pick a folder under On My iPhone with Carrier folder…, or have iCloud Drive initialized).")
             Text("2. If both routes fail: worse_query refused every App Group candidate and hotd0g reported XPC 4097/EPERM or no carrier. Reboot the iPhone; if the App Group list is empty, re-sign with a profile that grants an App Group (AltStore Classic / SideStore / LiveContainer).")
-            Text("3. Remastered 1.3.1 order: enable the main Solarium switch first, then Border cleanup if any rims remain. Tap Apply and wait for the read-back + cfprefsd sync to finish, then respring SpringBoard. Some surfaces need a full restart to drop cached material recipes.")
+            Text("3. HotSlop 2.0.0 order: enable the main Solarium switch first, then Border cleanup if any rims remain. Tap Apply and wait for the read-back + cfprefsd sync to finish, then respring SpringBoard. Some surfaces need a full restart to drop cached material recipes.")
             Text("4. Border cleanup now writes SBDisableFolderSpecular / SBUseFlatIconsEverywhere / SBDisableSpecularEverywhere (+ LSS assertion) / SBDisableDockSpecular / SBDisableWidgetSpecular / SBExcludeAllClearGlassShadows / SBDisallowGlassButtons to BOTH .GlobalPreferences.plist and com.apple.springboard.plist, in both the mobile Library and Managed Preferences copies. It also sets UISolariumFloatingContentViewUnfocusedBorderWidth = 0.0, SolariumDisableOuterRefraction = true and SolariumAllowHDR = false, which target the refraction/shine outline that survives after the main Solarium toggle.")
-            Text("5. Toggle the switches off and Apply to write explicit false values / remove the numeric opacity keys. Pre-write copies of each plist stay in Documents/FlagLiftBackups. Control Center may still show static layout glitches after disabling Solarium; those are a known iOS 27 bug, not a missing key.")
-            Text("6. If the border keys still do not appear after Read, check the four status lines above and the Log tab for cfprefsd sync / grant errors before trying a force-restart.")
+            Text("5. Toggle the switches off and Apply to write explicit false values / remove the numeric opacity keys. Pre-write copies of each plist stay in Documents/HotSlopBackups. Control Center may still show static layout glitches after disabling Solarium; those are a known iOS 27 bug, not a missing key.")
+            Text("6. If the border keys still do not appear after Read, check the four status lines above and the Log tab for cfprefsd sync / grant errors. Border keys are private SpringBoard/UIKit defaults and can be ignored on some iOS 27 point releases; the main Disable Liquid Glass switches are the most reliable part.")
         }
         .font(.footnote)
         .foregroundStyle(.secondary)
