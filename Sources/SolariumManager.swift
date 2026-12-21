@@ -1,6 +1,7 @@
 import Foundation
 import Combine
 import CoreFoundation
+import Darwin
 
 enum SolariumError: LocalizedError {
     case hotd0gUnavailable(code: Int64, status: String, identity: String?)
@@ -17,40 +18,82 @@ enum SolariumError: LocalizedError {
             }
             return text
         case let .preferencesUnreadable(message):
-            return "Could not read .GlobalPreferences.plist: \(message)"
+            return "Could not read preferences: \(message)"
         case let .preferencesUnwritable(message):
-            return "Could not write .GlobalPreferences.plist: \(message)"
+            return "Could not write preferences: \(message)"
         case let .verificationFailed(message):
             return "Preferences write was not verified: \(message)"
         }
     }
 }
 
-/// Writes the iOS 27 Liquid Glass switches into the real .GlobalPreferences.plist
-/// copies. Nugget/lara/WorkPlot show the system domain used on iOS 27 is
-/// /var/Managed Preferences/mobile/.GlobalPreferences.plist; the mobile Library
-/// Preferences copy is written as well. Both need sandbox grants outside the
-/// normal app container, obtained through hotd0g.
+/// Writes the iOS 27 Liquid Glass switches into the real preference files.
+///
+/// Two preference domains matter:
+///  - `.GlobalPreferences` (all UIKit / SwiftUI / DesignLibrary keys, plus the
+///    SB* keys through the NSGlobalDomain search chain)
+///  - `com.apple.springboard` (the native home of SBHomeScreenDefaults keys such
+///    as SBDisableSpecularEverywhere and SBDisableFolderSpecular; iOS 27 is
+///    inconsistent about inheriting them from GlobalPreferences)
+///
+/// Both the mobile Library Preferences copy and the Managed Preferences copy are
+/// written when reachable (Nugget/lara use Managed Preferences; v1.2.0/Facet use
+/// the mobile Library copy, which is the one that works after respring on iOS 27).
+///
+/// Direct plist edits bypass cfprefsd, which caches shared domains in RAM and can
+/// overwrite the file or serve stale values to a freshly-respawned SpringBoard.
+/// Every read/write therefore flushes cfprefsd through
+/// `_CFPreferencesFlushCachesForIdentifier` (the same XPC op Facet uses) and
+/// re-asserts changed files over several rounds, like Samae's UIKit writer.
 final class SolariumManager: ObservableObject {
+    enum PreferenceDomain: String {
+        case global = ".GlobalPreferences"
+        case springboard = "com.apple.springboard"
+
+        var plistName: String { rawValue + ".plist" }
+    }
+
     struct Target: Identifiable, Hashable {
         let id: String
         let label: String
         let grantRoot: String
         let path: String
+        let domain: PreferenceDomain
+        let backupBaseName: String
     }
 
     static let targets: [Target] = [
         Target(
-            id: "managed",
-            label: "Managed Preferences",
+            id: "managed-global",
+            label: "Managed · .GlobalPreferences",
             grantRoot: "/private/var/Managed Preferences/mobile",
-            path: "/private/var/Managed Preferences/mobile/.GlobalPreferences.plist"
+            path: "/private/var/Managed Preferences/mobile/.GlobalPreferences.plist",
+            domain: .global,
+            backupBaseName: "ManagedGlobalPreferences"
         ),
         Target(
-            id: "mobile-library",
-            label: "mobile Library Preferences",
+            id: "mobile-global",
+            label: "mobile Library · .GlobalPreferences",
             grantRoot: "/private/var/mobile/Library",
-            path: "/private/var/mobile/Library/Preferences/.GlobalPreferences.plist"
+            path: "/private/var/mobile/Library/Preferences/.GlobalPreferences.plist",
+            domain: .global,
+            backupBaseName: "MobileGlobalPreferences"
+        ),
+        Target(
+            id: "managed-springboard",
+            label: "Managed · com.apple.springboard",
+            grantRoot: "/private/var/Managed Preferences/mobile",
+            path: "/private/var/Managed Preferences/mobile/com.apple.springboard.plist",
+            domain: .springboard,
+            backupBaseName: "ManagedSpringBoard"
+        ),
+        Target(
+            id: "mobile-springboard",
+            label: "mobile Library · com.apple.springboard",
+            grantRoot: "/private/var/mobile/Library",
+            path: "/private/var/mobile/Library/Preferences/com.apple.springboard.plist",
+            domain: .springboard,
+            backupBaseName: "MobileSpringBoard"
         )
     ]
 
@@ -67,7 +110,18 @@ final class SolariumManager: ObservableObject {
         let title: String
         let detail: String
         let category: Category
+        /// A double key whose "on" value is 0.0.
         var isNumericZero: Bool = false
+        /// Boolean keys normally turn on by writing `true`; a few (SolariumAllowHDR)
+        /// turn the feature off by writing `false`.
+        var onBoolValue: Bool = true
+
+        var isSpringBoardKey: Bool { id.hasPrefix("SB") }
+
+        func applies(to domain: PreferenceDomain) -> Bool {
+            if domain == .global { return true }
+            return isSpringBoardKey
+        }
     }
 
     static let disableGlassKeys = [
@@ -96,6 +150,13 @@ final class SolariumManager: ObservableObject {
             isNumericZero: true
         ),
         ToggleSpec(
+            id: "UISolariumFloatingContentViewUnfocusedBorderWidth",
+            title: "Zero unfocused border width",
+            detail: "Writes 0.0 (default is 1.0). Removes the border stroke itself, so no outline is left even where the opacity key is ignored.",
+            category: .borders,
+            isNumericZero: true
+        ),
+        ToggleSpec(
             id: "UISolariumFloatingContentViewSpecularHighlightOpacity",
             title: "Zero specular highlight opacity",
             detail: "Writes 0.0. Removes the bright specular highlight edge on Control Center / floating UI.",
@@ -105,67 +166,92 @@ final class SolariumManager: ObservableObject {
         ToggleSpec(
             id: "SBDisableFolderSpecular",
             title: "Remove folder rim highlight",
-            detail: "Strips the specular highlight border around Home Screen folders while keeping glass blur.",
+            detail: "Strips the specular highlight border around Home Screen folders while keeping glass blur. Written to GlobalPreferences and com.apple.springboard.",
             category: .borders
         ),
         ToggleSpec(
             id: "SBUseFlatIconsEverywhere",
             title: "Flat Home Screen icons",
-            detail: "Disables layered glass sheen on app icons; targets the remaining icon edge borders.",
+            detail: "Disables layered glass sheen on app icons; targets the remaining icon edge borders. Written to both domains.",
             category: .borders
         ),
         ToggleSpec(
             id: "SBDisableSpecularEverywhere",
             title: "Remove specular highlights everywhere",
-            detail: "Suppresses Liquid Glass specular shine rims across all SpringBoard surfaces (CC, folders, icons, Dock, widgets).",
+            detail: "Suppresses Liquid Glass specular shine rims across all SpringBoard surfaces (CC, folders, icons, Dock, widgets). Written to both domains.",
             category: .borders
         ),
         ToggleSpec(
             id: "SBDisableSpecularEverywhereUsingLSSAssertion",
             title: "Specular removal LSS assertion",
-            detail: "Companion SpringBoard key Facet sets together with SBDisableSpecularEverywhere.",
+            detail: "Companion SpringBoard key Facet sets together with SBDisableSpecularEverywhere; also disables moving specular reflections.",
             category: .borders
         ),
         ToggleSpec(
             id: "SBDisableDockSpecular",
             title: "Remove Dock rim highlight",
-            detail: "Strips the bright specular border on the Home Screen Dock.",
+            detail: "Strips the bright specular border on the Home Screen Dock. Written to both domains.",
             category: .borders
         ),
         ToggleSpec(
             id: "SBDisableWidgetSpecular",
             title: "Remove widget rim highlight",
-            detail: "Strips the specular highlight rim around Home Screen widgets.",
+            detail: "Strips the specular highlight rim around Home Screen widgets. Written to both domains.",
             category: .borders
         ),
         ToggleSpec(
             id: "SBExcludeAllClearGlassShadows",
             title: "Remove clear glass drop shadows",
-            detail: "Removes the dark drop shadows behind clear Liquid Glass elements.",
+            detail: "Removes the dark drop shadows behind clear Liquid Glass elements. Written to both domains.",
             category: .borders
         ),
         ToggleSpec(
             id: "SBDisallowGlassButtons",
             title: "Disallow glass buttons",
-            detail: "Stops SpringBoard buttons (including Control Center controls) from using the Liquid Glass material.",
+            detail: "Stops SpringBoard buttons (including Control Center controls) from using the Liquid Glass material. Written to both domains.",
             category: .borders
+        ),
+        ToggleSpec(
+            id: "SolariumDisableOuterRefraction",
+            title: "Disable outer refraction rim",
+            detail: "Removes the bright refraction/edge bending around Liquid Glass surfaces — the remaining shiny outline on folders, icons and panels.",
+            category: .borders
+        ),
+        ToggleSpec(
+            id: "SolariumAllowHDR",
+            title: "Disable Solarium HDR shine",
+            detail: "Writes false. Stops Liquid Glass surfaces from using extra-bright HDR specular highlights.",
+            category: .borders,
+            onBoolValue: false
         ),
         ToggleSpec(
             id: "SBDisableGlassDock",
             title: "Disable Liquid Glass Dock",
-            detail: "Reverts the Home Screen Dock from Liquid Glass back to the classic frosted blur bar.",
+            detail: "Reverts the Home Screen Dock from Liquid Glass back to the classic frosted blur bar. Written to both domains.",
             category: .optional
         ),
         ToggleSpec(
             id: "SBDisallowGlassTime",
             title: "No Liquid Clock",
-            detail: "Disallows the Liquid Glass lock-screen clock.",
+            detail: "Disallows the Liquid Glass lock-screen clock. Written to both domains.",
             category: .optional
         ),
         ToggleSpec(
             id: "SBDisallowGlassLockScreen",
             title: "No Liquid Glass Lock Screen",
-            detail: "Turns off Liquid Glass treatment across Lock Screen controls.",
+            detail: "Turns off Liquid Glass treatment across Lock Screen controls. Written to both domains.",
+            category: .optional
+        ),
+        ToggleSpec(
+            id: "SBExcludeDockShadow",
+            title: "Remove Dock shadow",
+            detail: "Removes the dark shadow beneath the Home Screen Dock. Written to both domains.",
+            category: .optional
+        ),
+        ToggleSpec(
+            id: "SBExcludeSearchShadow",
+            title: "Remove Search button shadow",
+            detail: "Removes the dark shadow beneath the Home Screen Search button. Written to both domains.",
             category: .optional
         ),
         ToggleSpec(
@@ -197,19 +283,69 @@ final class SolariumManager: ObservableObject {
     @Published private(set) var preferencesExists = false
     @Published private(set) var pending: [String: Bool] = [:]
     @Published private(set) var loadedValues: [String: Bool] = [:]
+    @Published private(set) var needsSyncKeys: Set<String> = []
     @Published private(set) var lastBackupName: String?
     @Published private(set) var targetStatusLines: [String] = []
     @Published private(set) var readableTargets: Set<String> = []
+    @Published private(set) var cfprefsdFlushAvailable = false
     @Published var statusText = "Not connected to mobile preferences."
     @Published var errorText: String?
 
     private var grantHandles: [String: Int64] = [:]
     private let lock = NSLock()
 
+    // MARK: - cfprefsd synchronization
+
+    private typealias CFPreferencesFlushFn = @convention(c) (CFString, CFString) -> Void
+
+    private static let cfPrefsFlushFn: CFPreferencesFlushFn? = {
+        let rtldDefault = UnsafeMutableRawPointer(bitPattern: -2)
+        guard let sym = dlsym(rtldDefault, "_CFPreferencesFlushCachesForIdentifier") else {
+            return nil
+        }
+        return unsafeBitCast(sym, to: CFPreferencesFlushFn.self)
+    }()
+
+    /// Asks cfprefsd (`handleFlushSourceForDomainMessage:`, XPC op 4) to flush
+    /// pending dirty values, drop its cached `_plist`/fd, and bump the shared
+    /// memory generation counter so running processes (including a freshly
+    /// respawned SpringBoard) reload from disk.
+    /// Returns false when the private symbol is unavailable on this OS build.
+    @discardableResult
+    private static func flushPreferencesDaemon(domain: PreferenceDomain) -> Bool {
+        guard let flush = cfPrefsFlushFn else { return false }
+        if domain == .global {
+            flush(kCFPreferencesAnyApplication, kCFPreferencesCurrentUser)
+        } else {
+            flush(domain.rawValue as CFString, kCFPreferencesCurrentUser)
+        }
+        return true
+    }
+
+    private static func probePreferenceDomain(domain: PreferenceDomain, key: String? = nil) {
+        guard let key, !key.isEmpty else { return }
+        if domain == .global {
+            _ = CFPreferencesCopyValue(
+                key as CFString,
+                kCFPreferencesAnyApplication,
+                kCFPreferencesCurrentUser,
+                kCFPreferencesAnyHost
+            )
+        } else {
+            _ = CFPreferencesCopyValue(
+                key as CFString,
+                domain.rawValue as CFString,
+                kCFPreferencesCurrentUser,
+                kCFPreferencesAnyHost
+            )
+        }
+    }
+
     // MARK: - hotd0g state
 
     func refreshHotd0gState() {
         appGroups = fl_app_groups()
+        cfprefsdFlushAvailable = Self.cfPrefsFlushFn != nil
         let state = wq_hotdog_carrier_state().rawValue
         switch state {
         case 2:
@@ -301,11 +437,15 @@ final class SolariumManager: ObservableObject {
 
     private static func toggleValue(_ spec: ToggleSpec, in dict: [String: Any]) -> Bool {
         if spec.isNumericZero { return isZeroNumber(dict[spec.id]) }
-        return boolFrom(dict[spec.id]) ?? false
+        guard let value = boolFrom(dict[spec.id]) else { return false }
+        return value == spec.onBoolValue
     }
 
-    private func readPreferencesDict(at path: String) throws -> (dict: [String: Any], data: Data?) {
+    private func readPreferencesDict(at path: String, domain: PreferenceDomain, flush: Bool = true) throws -> (dict: [String: Any], data: Data?) {
         let url = URL(fileURLWithPath: path)
+        if flush {
+            Self.flushPreferencesDaemon(domain: domain)
+        }
         let data: Data?
         do {
             data = try Data(contentsOf: url)
@@ -332,15 +472,58 @@ final class SolariumManager: ObservableObject {
         }
     }
 
+    /// Direct (non-atomic) write through the granted directory. Atomic writes
+    /// create a random temp file in the same directory, which the narrow path
+    /// grant does not always cover on iOS 17/18; direct writes reuse the real
+    /// file path and preserve ownership/inode.
     private func writePreferencesData(_ data: Data, to path: String) throws {
         let url = URL(fileURLWithPath: path)
         do {
-            try data.write(to: url, options: [.atomic])
-        } catch {
-            // Atomic rename can be refused in a granted directory; direct write
-            // still preserves the inode/ownership and works with the extension.
             try data.write(to: url, options: [])
+        } catch {
+            // Some managed-preference locations only accept an atomic replace.
+            try data.write(to: url, options: [.atomic])
         }
+    }
+
+    private struct TargetState {
+        let target: Target
+        let dict: [String: Any]
+        let data: Data?
+        let line: String
+        let ok: Bool
+    }
+
+    private func computeLoadedState(from states: [TargetState]) -> (values: [String: Bool], needsSync: Set<String>) {
+        let okStates = states.filter { $0.ok }
+        var values: [String: Bool] = [:]
+        var needsSync: Set<String> = []
+        for spec in Self.toggles {
+            // Compare only copies that actually exist. A missing domain file is
+            // not a conflicting value; it simply inherits the system default.
+            let applicable = okStates.filter { $0.target.domain.supports(spec) && $0.data != nil }
+            guard !applicable.isEmpty else {
+                values[spec.id] = false
+                continue
+            }
+            let statesForSpec = applicable.map { Self.toggleValue(spec, in: $0.dict) }
+            values[spec.id] = statesForSpec.contains(true)
+            if Set(statesForSpec).count > 1 {
+                needsSync.insert(spec.id)
+            }
+        }
+        return (values, needsSync)
+    }
+
+    private func statusLine(for state: TargetState) -> String {
+        let target = state.target
+        let specs = Self.toggles.filter { target.domain.supports($0) }
+        let active = specs.filter { Self.toggleValue($0, in: state.dict) }.count
+        let fileName = URL(fileURLWithPath: target.path).lastPathComponent
+        if let data = state.data {
+            return "\(target.label): read \(fileName) (\(data.count) bytes, \(active)/\(specs.count) relevant keys true)"
+        }
+        return "\(target.label): \(fileName) does not exist yet (0/\(specs.count) keys)"
     }
 
     // MARK: - Read
@@ -349,32 +532,20 @@ final class SolariumManager: ObservableObject {
         guard !isReading, !isWriting else { return }
         isReading = true
         errorText = nil
-        statusText = "Reading .GlobalPreferences.plist from both domains…"
+        statusText = "Reading .GlobalPreferences + com.apple.springboard copies…"
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self else { return }
 
-            struct ReadResult {
-                let target: Target
-                let dict: [String: Any]
-                let data: Data?
-                let line: String
-                let ok: Bool
-            }
-
-            var results: [ReadResult] = []
+            var states: [TargetState] = []
             for target in Self.targets {
                 do {
                     try self.ensureGrant(for: target.grantRoot)
-                    let (dict, data) = try self.readPreferencesDict(at: target.path)
-                    let count = Self.toggles.filter { Self.toggleValue($0, in: dict) }.count
-                    let fileName = URL(fileURLWithPath: target.path).lastPathComponent
-                    let line = data == nil
-                        ? "\(target.label): \(fileName) does not exist yet"
-                        : "\(target.label): read \(fileName) (\(data?.count ?? 0) bytes, \(count) known keys true)"
-                    results.append(ReadResult(target: target, dict: dict, data: data, line: line, ok: true))
+                    let (dict, data) = try self.readPreferencesDict(at: target.path, domain: target.domain)
+                    let state = TargetState(target: target, dict: dict, data: data, line: "", ok: true)
+                    states.append(TargetState(target: target, dict: dict, data: data, line: self.statusLine(for: state), ok: true))
                 } catch {
-                    results.append(ReadResult(
+                    states.append(TargetState(
                         target: target,
                         dict: [:],
                         data: nil,
@@ -384,34 +555,29 @@ final class SolariumManager: ObservableObject {
                 }
             }
 
-            // Managed Preferences is the domain Nugget/lara write; prefer it
-            // for displayed values, fall back to mobile Library if needed.
-            let authoritative = results.first { $0.target.id == "managed" && $0.ok }
-                ?? results.first { $0.ok }
-            let dict = authoritative?.dict ?? [:]
-            var diskValues: [String: Bool] = [:]
-            for spec in Self.toggles {
-                diskValues[spec.id] = Self.toggleValue(spec, in: dict)
-            }
-
-            let lines = results.map(\.line)
-            let readable = Set(results.filter { $0.ok }.map { $0.target.id })
+            let (diskValues, needsSync) = self.computeLoadedState(from: states)
+            let lines = states.map(\.line)
+            let readable = Set(states.filter { $0.ok }.map { $0.target.id })
+            let didReadAny = !readable.isEmpty
 
             DispatchQueue.main.async {
                 self.isReading = false
-                self.hasAccess = !readable.isEmpty
+                self.hasAccess = didReadAny
                 self.readableTargets = readable
-                self.preferencesExists = results.contains { $0.data != nil }
+                self.preferencesExists = states.contains { $0.data != nil }
                 self.loadedValues = diskValues
                 self.pending = diskValues
+                self.needsSyncKeys = needsSync
                 self.targetStatusLines = lines
                 self.refreshHotd0gState()
 
-                if let authoritative {
-                    self.statusText = "Read \(authoritative.target.label) — \(diskValues.values.filter { $0 }.count) of \(Self.toggles.count) known switches active."
-                    self.errorText = nil
+                if didReadAny {
+                    let onCount = diskValues.values.filter { $0 }.count
+                    let syncNote = needsSync.isEmpty ? "" : " \(needsSync.count) key(s) differ between copies — tap Apply to sync them."
+                    self.statusText = "Read \(readable.count) of \(Self.targets.count) copies — \(onCount) of \(Self.toggles.count) known switches active.\(syncNote)"
+                    self.errorText = lines.contains { $0.contains("FAILED") } ? lines.filter { $0.contains("FAILED") }.joined(separator: "\n") : nil
                 } else {
-                    self.statusText = "Reading preferences failed for both domains."
+                    self.statusText = "Reading preferences failed for every copy."
                     self.errorText = lines.joined(separator: "\n")
                 }
                 for line in lines {
@@ -455,7 +621,56 @@ final class SolariumManager: ObservableObject {
     }
 
     func hasPendingChanges() -> Bool {
-        Self.toggles.contains { (pending[$0.id] ?? false) != (loadedValues[$0.id] ?? false) }
+        guard hasAccess else { return false }
+        if Self.toggles.contains(where: { (pending[$0.id] ?? false) != (loadedValues[$0.id] ?? false) }) {
+            return true
+        }
+        // A key can be true in one copy but missing in another. Keep Apply
+        // available until every readable copy agrees with the pending state.
+        return !needsSyncKeys.isEmpty
+    }
+
+    private func writeVerified(
+        _ data: Data,
+        to target: Target,
+        changedSpecs: [ToggleSpec],
+        wanted: [String: Bool]
+    ) throws -> Bool {
+        var lastError: String?
+        var stableRounds = 0
+        let probeKey = changedSpecs.first?.id
+
+        for round in 1...8 {
+            Self.flushPreferencesDaemon(domain: target.domain)
+            try writePreferencesData(data, to: target.path)
+            Self.flushPreferencesDaemon(domain: target.domain)
+            Self.probePreferenceDomain(domain: target.domain, key: probeKey)
+            Thread.sleep(forTimeInterval: 0.3)
+
+            let (check, _) = try readPreferencesDict(at: target.path, domain: target.domain, flush: false)
+            let matches = changedSpecs.allSatisfy { spec in
+                Self.toggleValue(spec, in: check) == (wanted[spec.id] ?? false)
+            }
+            if matches {
+                stableRounds += 1
+                if stableRounds >= 2 {
+                    LogCenter.shared.append("[FlagLift] \(target.label) write verified + cfprefsd synced (round \(round))")
+                    return true
+                }
+            } else {
+                stableRounds = 0
+                lastError = "file read back without the written values (cfprefsd may have replaced it)"
+            }
+            if round < 8 { Thread.sleep(forTimeInterval: 0.3) }
+        }
+
+        // One last look in case the final re-assert landed after the loop check.
+        if let finalPair = try? readPreferencesDict(at: target.path, domain: target.domain, flush: false) {
+            if changedSpecs.allSatisfy({ Self.toggleValue($0, in: finalPair.dict) == (wanted[$0.id] ?? false) }) {
+                return true
+            }
+        }
+        throw SolariumError.verificationFailed("\(target.label): \(lastError ?? "file kept reverting — a running process may own this domain")")
     }
 
     func applyPending() {
@@ -463,7 +678,7 @@ final class SolariumManager: ObservableObject {
         let wanted = pending
         isWriting = true
         errorText = nil
-        statusText = "Writing .GlobalPreferences.plist to both domains…"
+        statusText = "Writing .GlobalPreferences + com.apple.springboard copies and syncing cfprefsd…"
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self else { return }
@@ -483,37 +698,62 @@ final class SolariumManager: ObservableObject {
             for target in Self.targets {
                 do {
                     try self.ensureGrant(for: target.grantRoot)
-                    let (original, originalData) = try self.readPreferencesDict(at: target.path)
+                    let (original, originalData) = try self.readPreferencesDict(at: target.path, domain: target.domain)
+
+                    // Never create a partial Managed Preferences SpringBoard
+                    // plist from scratch: that store is a whole-domain file and
+                    // an incomplete copy could hide unrelated SpringBoard keys.
+                    // The mobile Library SpringBoard plist (the live domain
+                    // SpringBoard actually persists) is the authoritative one.
+                    if target.id == "managed-springboard" && originalData == nil {
+                        results.append(WriteResult(
+                            target: target, ok: true, changed: 0, dict: original, data: nil,
+                            line: "\(target.label): file absent (skipped; no partial Managed domain created)"
+                        ))
+                        continue
+                    }
 
                     if let originalData {
                         let saved = try? BackupStore.shared.save(
                             data: originalData,
-                            filename: target.id == "managed" ? "ManagedGlobalPreferences.plist" : "MobileGlobalPreferences.plist",
+                            filename: target.backupBaseName,
                             label: "pre-write"
                         )
                         if let saved { lastBackup = saved.lastPathComponent }
                     }
 
+                    let specs = Self.toggles.filter { target.domain.supports($0) }
                     var updated = original
-                    var changedKeys: [String: Bool] = [:]
-                    for spec in Self.toggles {
+                    var changedSpecs: [ToggleSpec] = []
+                    for spec in specs {
                         let wasOn = Self.toggleValue(spec, in: original)
                         let wantOn = wanted[spec.id] ?? false
-                        if wantOn != wasOn {
-                            if spec.isNumericZero {
-                                if wantOn {
-                                    updated[spec.id] = 0.0
-                                } else {
-                                    updated.removeValue(forKey: spec.id)
-                                }
+                        if wantOn == wasOn { continue }
+                        if spec.isNumericZero {
+                            if wantOn {
+                                updated[spec.id] = 0.0
                             } else {
-                                updated[spec.id] = wantOn
+                                updated.removeValue(forKey: spec.id)
                             }
-                            changedKeys[spec.id] = wantOn
+                        } else if spec.onBoolValue == false {
+                            // Inverted key: enabled writes false, disabled removes
+                            // the override so the system default applies again.
+                            if wantOn {
+                                updated[spec.id] = false
+                            } else {
+                                updated.removeValue(forKey: spec.id)
+                            }
+                        } else {
+                            if wantOn {
+                                updated[spec.id] = true
+                            } else {
+                                updated.removeValue(forKey: spec.id)
+                            }
                         }
+                        changedSpecs.append(spec)
                     }
 
-                    if changedKeys.isEmpty {
+                    if changedSpecs.isEmpty {
                         results.append(WriteResult(
                             target: target, ok: true, changed: 0, dict: original, data: originalData,
                             line: "\(target.label): already up to date"
@@ -528,39 +768,17 @@ final class SolariumManager: ObservableObject {
                         throw SolariumError.preferencesUnwritable("serialize: \(error.localizedDescription)")
                     }
 
-                    var verified = false
-                    var lastError: String?
-                    for attempt in 1...4 {
-                        do {
-                            try self.writePreferencesData(data, to: target.path)
-                            Thread.sleep(forTimeInterval: 0.4)
-                            let (check, _) = try self.readPreferencesDict(at: target.path)
-                            let ok = changedKeys.allSatisfy { pair in
-                                guard let spec = Self.toggles.first(where: { $0.id == pair.key }) else { return false }
-                                return Self.toggleValue(spec, in: check) == pair.value
-                            }
-                            if ok {
-                                verified = true
-                                LogCenter.shared.append("[FlagLift] \(target.label) write verified (attempt \(attempt))")
-                                break
-                            }
-                            lastError = "file read back without the written values (cfprefsd may have replaced it)"
-                        } catch {
-                            lastError = error.localizedDescription
-                        }
-                        if attempt < 4 { Thread.sleep(forTimeInterval: 0.4) }
-                    }
-
-                    if verified {
-                        let (final, finalData) = try self.readPreferencesDict(at: target.path)
+                    do {
+                        _ = try self.writeVerified(data, to: target, changedSpecs: changedSpecs, wanted: wanted)
+                        let (final, finalData) = try self.readPreferencesDict(at: target.path, domain: target.domain)
                         results.append(WriteResult(
-                            target: target, ok: true, changed: changedKeys.count, dict: final, data: finalData,
-                            line: "\(target.label): wrote and verified \(changedKeys.count) key change(s)"
+                            target: target, ok: true, changed: changedSpecs.count, dict: final, data: finalData,
+                            line: "\(target.label): wrote, verified and cfprefsd-synced \(changedSpecs.count) key change(s)"
                         ))
-                    } else {
+                    } catch {
                         results.append(WriteResult(
                             target: target, ok: false, changed: 0, dict: original, data: originalData,
-                            line: "\(target.label): WRITE NOT VERIFIED — \(lastError ?? "unknown error")"
+                            line: "\(target.label): WRITE NOT VERIFIED — \(error.localizedDescription)"
                         ))
                     }
                 } catch {
@@ -571,18 +789,22 @@ final class SolariumManager: ObservableObject {
                 }
             }
 
-            let authoritative = results.first { $0.target.id == "managed" && $0.ok }
-                ?? results.first { $0.ok }
-            let dict = authoritative?.dict ?? [:]
-            var diskValues: [String: Bool] = [:]
-            for spec in Self.toggles {
-                diskValues[spec.id] = Self.toggleValue(spec, in: dict)
+            // Re-read all four copies after syncing so the displayed state and
+            // "needs sync" markers reflect what is actually on disk.
+            var finalStates: [TargetState] = []
+            for target in Self.targets {
+                if let result = results.first(where: { $0.target.id == target.id }), result.ok {
+                    let state = TargetState(target: target, dict: result.dict, data: result.data, line: "", ok: true)
+                    finalStates.append(TargetState(target: target, dict: result.dict, data: result.data, line: self.statusLine(for: state), ok: true))
+                } else if let result = results.first(where: { $0.target.id == target.id }) {
+                    finalStates.append(TargetState(target: target, dict: [:], data: nil, line: result.line, ok: false))
+                }
             }
-
+            let (diskValues, needsSync) = self.computeLoadedState(from: finalStates)
             let lines = results.map(\.line)
             let readable = Set(results.filter { $0.ok }.map { $0.target.id })
-            let managedResult = results.first { $0.target.id == "managed" }
             let anyOK = results.contains { $0.ok && $0.changed > 0 }
+            let failedLines = results.filter { !$0.ok }.map(\.line)
 
             DispatchQueue.main.async {
                 self.isWriting = false
@@ -591,15 +813,17 @@ final class SolariumManager: ObservableObject {
                 self.lastBackupName = lastBackup
                 self.loadedValues = diskValues
                 self.pending = diskValues
+                self.needsSyncKeys = needsSync
                 self.targetStatusLines = lines
                 self.refreshHotd0gState()
 
                 if anyOK {
-                    self.errorText = nil
-                    self.statusText = "Saved and verified \(lines.filter { $0.contains("wrote") }.joined(separator: "; ")). Respring SpringBoard to apply (or force-restart if the UI does not refresh)."
+                    let wrote = results.filter { $0.ok && $0.changed > 0 }.map(\.line).joined(separator: "; ")
+                    self.statusText = "Saved, verified and cfprefsd-synced: \(wrote). Respring SpringBoard (or force-restart if the UI does not refresh)."
+                    self.errorText = failedLines.isEmpty ? nil : failedLines.joined(separator: "\n")
                 } else if results.allSatisfy({ $0.ok }) {
+                    self.statusText = "All readable copies already match the pending switches."
                     self.errorText = nil
-                    self.statusText = "Preferences already up to date."
                 } else {
                     self.statusText = "Applying preferences did not verify."
                     self.errorText = lines.joined(separator: "\n")
@@ -609,6 +833,12 @@ final class SolariumManager: ObservableObject {
                 }
             }
         }
+    }
+}
+
+private extension SolariumManager.PreferenceDomain {
+    func supports(_ spec: SolariumManager.ToggleSpec) -> Bool {
+        spec.applies(to: self)
     }
 }
 

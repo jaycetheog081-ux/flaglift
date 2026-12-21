@@ -70,3 +70,9 @@ hotd0g is by Simon Münch (`lostfnm`, `https://github.com/lostfnm/hotd0g`).
 The Solarium preference keys (`com.apple.SwiftUI.DisableSolarium`,
 `SolariumForceFallback`, and the optional SpringBoard keys) follow M7C10/Samae's
 SpringBoard catalog and Nugget's original Liquid Glass tweak.
+
+The border/specular cleanup key set and the direct-plist write synchronization
+approach (flushing `cfprefsd` with `_CFPreferencesFlushCachesForIdentifier` and
+re-asserting writes over multiple rounds) are adapted from public GPL-3.0
+sources: `huami1314/Facet`, `Mikasa-san/Samae`, `rooootdev/lara`, and
+`GoldensHQ/GoldenNugget`.
